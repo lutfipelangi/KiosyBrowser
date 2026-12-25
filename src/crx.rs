@@ -360,7 +360,7 @@ fn copy(from: &Path, to: &Path, depth: u32, left: &mut u64) -> Result<(), String
     Ok(())
 }
 
-/// Load an extension under development from a folder. Madify works with a copy, so the developer's files are never
+/// Load an extension under development from a folder. Kiosy Browser works with a copy, so the developer's files are never
 /// changed. `have`: ids that are already installed.
 pub fn open_folder(dir: &Path, from: &Path, have: &[String]) -> Result<(String, Info), String> {
     let m = json(&from.join("manifest.json")).ok_or_else(|| tr("Folder ini tidak berisi manifest.json yang bisa dibaca.").to_string())?;
@@ -399,8 +399,8 @@ fn take(dir: &Path, id: &str, from: &Path, key: &[u8]) -> Result<Info, String> {
 /// Tab API adapter for extensions. WebView2 does not inject scripts into extension pages, so `adapt` puts it into
 /// the extension's own files.
 const SHIM: &str = include_str!("../assets/ekstensi.js");
-const WORKER: &str = "madify-latar.js";
-const TAG: &str = "<script src=\"/madify-ekstensi.js\"></script>";
+const WORKER: &str = "Kiosy Browser-latar.js";
+const TAG: &str = "<script src=\"/Kiosy Browser-ekstensi.js\"></script>";
 
 /// Write only when the content changed; true when it did.
 fn put(file: &Path, text: &[u8]) -> std::io::Result<bool> {
@@ -416,7 +416,7 @@ fn tagged(html: &[u8]) -> Option<Vec<u8>> {
     let low = html.to_ascii_lowercase();
     let find = |w: &str, from: usize| low[from..].windows(w.len()).position(|x| x == w.as_bytes()).map(|n| n + from);
     let script = find("<script", 0)?;
-    if find("/madify-ekstensi.js", 0).is_some() {
+    if find("/Kiosy Browser-ekstensi.js", 0).is_some() {
         return None;
     }
     let mut from = 0;
@@ -465,16 +465,16 @@ pub fn nudge(dir: &Path) {
     }
 }
 
-/// Install Madify's adapter in the extension folder. Safe to run repeatedly.
+/// Install Kiosy Browser's adapter in the extension folder. Safe to run repeatedly.
 /// `known`: the web engine has loaded this extension before.
 pub fn adapt(dir: &Path, known: bool) -> std::io::Result<()> {
     let file = dir.join("manifest.json");
     let Some(mut m) = json(&file) else { return Ok(()) };
-    let mut changed = put(&dir.join("madify-ekstensi.js"), SHIM.as_bytes())?;
-    changed |= put(&dir.join("madify-klik.html"), format!("<!doctype html><title>Madify</title>{TAG}").as_bytes())?;
+    let mut changed = put(&dir.join("Kiosy Browser-ekstensi.js"), SHIM.as_bytes())?;
+    changed |= put(&dir.join("Kiosy Browser-klik.html"), format!("<!doctype html><title>Kiosy Browser</title>{TAG}").as_bytes())?;
     if m["permissions"].as_array().is_some_and(|l| l.iter().any(|x| x == "userScripts")) {
-        changed |= put(&dir.join("madify-skrip.js"), include_bytes!("../assets/skrip.js"))?;
-        changed |= put(&dir.join("madify-kode.js"), include_bytes!("../assets/kode.js"))?;
+        changed |= put(&dir.join("Kiosy Browser-skrip.js"), include_bytes!("../assets/skrip.js"))?;
+        changed |= put(&dir.join("Kiosy Browser-kode.js"), include_bytes!("../assets/kode.js"))?;
     }
     pages(dir, 0, &mut changed)?;
     let own = page(&m["background"]["service_worker"]);
@@ -483,9 +483,9 @@ pub fn adapt(dir: &Path, known: bool) -> std::io::Result<()> {
         // The wrapper goes in the same folder, so that relative addresses in the extension's code do not change.
         let url = Value::from(format!("./{}", name.replace('%', "%25").replace('#', "%23").replace('?', "%3F")));
         let code = if m["background"]["type"] == "module" {
-            format!("import \"/madify-ekstensi.js\";\nimport {url};\n")
+            format!("import \"/Kiosy Browser-ekstensi.js\";\nimport {url};\n")
         } else {
-            format!("importScripts(\"/madify-ekstensi.js\", {url});\n")
+            format!("importScripts(\"/Kiosy Browser-ekstensi.js\", {url});\n")
         };
         put(&dir.join(base).join(WORKER), code.as_bytes())?;
         m["background"]["service_worker"] = if base.is_empty() { WORKER.into() } else { format!("{base}/{WORKER}").into() };
@@ -547,7 +547,7 @@ pub fn fetch(dir: &Path, id: &str, wide: bool) -> Result<Info, String> {
         return Err(bad());
     }
     let raw = http_max("GET", &address(id, "%26installsource%3Dondemand", "redirect"), "", &[], MAX).map_err(|e| match e.as_str() {
-        "HTTP 204" | "HTTP 404" => tr("Chrome Web Store tidak menyediakan ekstensi ini untuk Madify.").into(),
+        "HTTP 204" | "HTTP 404" => tr("Chrome Web Store tidak menyediakan ekstensi ini untuk Kiosy Browser.").into(),
         _ => e,
     })?;
     let (key, zip) = split(&raw, id).ok_or_else(bad)?;
@@ -640,7 +640,7 @@ fn offered(xml: &str) -> Option<&str> {
     (t.contains("status=\"ok\"") && !v.is_empty()).then_some(v)
 }
 
-/// Prepare a new version of an extension, used the next time Madify opens. Versions that ask for additional
+/// Prepare a new version of an extension, used the next time Kiosy Browser opens. Versions that ask for additional
 /// permissions are not installed silently.
 pub fn refresh(dir: &Path, id: &str, now: &Info) {
     let ask = address(id, &format!("%26v%3D{}", now.version), "updatecheck");
@@ -649,7 +649,7 @@ pub fn refresh(dir: &Path, id: &str, now: &Info) {
     if offered(&xml).is_none_or(|v| v == now.version) {
         return;
     }
-    // Extensions from old Madify versions have not been approved for the access that replaces `activeTab`.
+    // Extensions from old Kiosy Browser versions have not been approved for the access that replaces `activeTab`.
     let wide = now.wants.iter().any(|w| w == "<all_urls>") || json(&folder(dir, id).join("manifest.json")).is_some_and(|m| agreed(&m));
     if fetch(dir, id, wide).is_ok_and(|i| i.wants.iter().any(|w| !covered(&now.wants, w))) {
         discard(dir, id);
@@ -697,7 +697,7 @@ mod tests {
             assert_eq!(unb64(&b64(t)).as_deref(), Some(t));
         }
         assert_eq!((unb64("a*b"), unb64("")), (None, None));
-        let base = std::env::temp_dir().join(format!("madify-folder-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("Kiosy Browser-folder-{}", std::process::id()));
         let (from, dir) = (base.join("kode"), base.join("data"));
         std::fs::create_dir_all(from.join(".git")).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn penyesuai() {
-        let dir = std::env::temp_dir().join(format!("madify-adapt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("Kiosy Browser-adapt-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("js")).unwrap();
         let manifest = |s: &str| std::fs::write(dir.join("manifest.json"), s).unwrap();
         manifest(r#"{"manifest_version":3,"version":"1.2","action":{},"background":{"service_worker":"js/a.js"},"permissions":["tabCapture"]}"#);
@@ -739,14 +739,14 @@ mod tests {
         adapt(&dir, true).unwrap(); // nothing changes the second time, not even the version
         assert_eq!(json(&dir.join("manifest.json")).unwrap()["version"], "1.2");
         assert_eq!(std::fs::read_to_string(dir.join("js/p.html")).unwrap(), format!("<!DOCTYPE html><html><HEAD lang=x>{TAG}<script src=a></script>"));
-        assert_eq!(json(&dir.join("manifest.json")).unwrap()["background"]["service_worker"], "js/madify-latar.js");
-        assert_eq!(std::fs::read_to_string(dir.join("js/madify-latar.js")).unwrap(), "importScripts(\"/madify-ekstensi.js\", \"./a.js\");\n");
+        assert_eq!(json(&dir.join("manifest.json")).unwrap()["background"]["service_worker"], "js/Kiosy Browser-latar.js");
+        assert_eq!(std::fs::read_to_string(dir.join("js/Kiosy Browser-latar.js")).unwrap(), "importScripts(\"/Kiosy Browser-ekstensi.js\", \"./a.js\");\n");
         let i = read(&dir).unwrap();
         assert!(i.click && i.captures());
         manifest(r#"{"manifest_version":3,"background":{"service_worker":"b.js","type":"module"}}"#);
         adapt(&dir, true).unwrap();
         assert_eq!(json(&dir.join("manifest.json")).unwrap()["version"], "0.1");
-        assert_eq!(std::fs::read_to_string(dir.join("madify-latar.js")).unwrap(), "import \"/madify-ekstensi.js\";\nimport \"./b.js\";\n");
+        assert_eq!(std::fs::read_to_string(dir.join("Kiosy Browser-latar.js")).unwrap(), "import \"/Kiosy Browser-ekstensi.js\";\nimport \"./b.js\";\n");
         assert!(!read(&dir).unwrap().click);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((bump("1.2").as_str(), bump("1.2.3.4").as_str()), ("1.2.1", "1.2.3.5"));

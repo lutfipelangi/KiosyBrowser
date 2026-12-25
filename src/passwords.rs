@@ -1,8 +1,8 @@
 //! Import passwords from a CSV file exported by a browser or password manager.
 //!
-//! They go into the web engine's own password store, in Madify's profile, encrypted exactly as the engine does it,
-//! so that filling them in keeps working as with passwords saved in Madify. The engine must be off while writing.
-//! Madify never reads passwords out of other browsers: the user exports the file there.
+//! They go into the web engine's own password store, in Kiosy Browser's profile, encrypted exactly as the engine does it,
+//! so that filling them in keeps working as with passwords saved in Kiosy Browser. The engine must be off while writing.
+//! Kiosy Browser never reads passwords out of other browsers: the user exports the file there.
 
 use std::path::Path;
 

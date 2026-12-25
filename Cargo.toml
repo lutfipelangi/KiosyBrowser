@@ -1,9 +1,9 @@
 [package]
-name = "madify"
-version = "1.2.2"
+name = "kiosy-browser"
+version = "1.0.0"
 edition = "2021"
-description = "A light web browser for Windows, written in Rust"
-repository = "https://github.com/madriztra/Madify"
+description = "Kiosy Browser — A lightweight, fast, and clean web browser for Windows, written in Rust"
+repository = "https://github.com/lutfipelangi/KiosyBrowser"
 
 [workspace]
 members = ["setup"]

@@ -16,11 +16,11 @@ pub enum Msg {
     Failed(String),
 }
 
-const SETUP: &str = "Madify-Setup.exe";
+const SETUP: &str = "Kiosy Browser-Setup.exe";
 
 /// (release API address, trusted prefix of download addresses)
 pub fn source() -> Option<(String, String)> {
-    if let Some(t) = option_env!("MADIFY_UJI_UPDATE") {
+    if let Some(t) = option_env!("Kiosy Browser_UJI_UPDATE") {
         return Some((format!("{t}latest"), t.into())); // only for test builds
     }
     let repo = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');

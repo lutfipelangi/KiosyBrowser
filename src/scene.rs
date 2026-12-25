@@ -309,10 +309,10 @@ mod tests {
         assert!(k != render(0, 1.0, 3, 160, 90) && k != render(0, 0.0, phase(12), 160, 90));
     }
 
-    /// Run with MADIFY_PRATINJAU=folder to save BMP previews.
+    /// Run with Kiosy Browser_PRATINJAU=folder to save BMP previews.
     #[test]
     fn pratinjau() {
-        let Some(dir) = std::env::var_os("MADIFY_PRATINJAU") else { return };
+        let Some(dir) = std::env::var_os("Kiosy Browser_PRATINJAU") else { return };
         let (w, h) = (960usize, 540usize);
         for (i, name) in NAMES.iter().enumerate() {
             let t = std::time::Instant::now();

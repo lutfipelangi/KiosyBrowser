@@ -1,4 +1,4 @@
-//! Madify's installer and uninstaller. One exe that draws its own interface with the built-in Fire theme. The lava
+//! Kiosy Browser's installer and uninstaller. One exe that draws its own interface with the built-in Fire theme. The lava
 //! in the background follows the progress: it lights up while installing and goes out while removing.
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
@@ -286,29 +286,29 @@ impl Setup {
         // text
         let gone = self.mode == Mode::Remove;
         let (title, sub): (&str, String) = match (&self.page, self.mode) {
-            (Page::Ready, Mode::Remove) => (tr("Copot Madify"), tr("Aplikasi dan pintasannya akan dihapus dari komputer ini").into()),
+            (Page::Ready, Mode::Remove) => (tr("Copot Kiosy Browser"), tr("Aplikasi dan pintasannya akan dihapus dari komputer ini").into()),
             (Page::Ready, _) => match &self.old {
-                None => (tr("Pasang Madify"), tr("Browser ringan yang ditulis dengan Rust").into()),
+                None => (tr("Pasang Kiosy Browser"), tr("Browser ringan yang ditulis dengan Rust").into()),
                 Some((v, o)) => {
                     let new = env!("CARGO_PKG_VERSION");
                     let v: &str = if v.is_empty() { "?" } else { v };
                     match o {
-                        Less => (tr("Perbarui Madify"), lang::trf("Versi {} terpasang, versi {} siap dipasang", &[&v, &new])),
-                        Equal => (tr("Madify sudah terpasang"), lang::trf("Versi {}, sama dengan installer ini", &[&v])),
-                        Greater => (tr("Madify sudah terpasang"), lang::trf("Versi {} lebih baru dari installer ini ({})", &[&v, &new])),
+                        Less => (tr("Perbarui Kiosy Browser"), lang::trf("Versi {} terpasang, versi {} siap dipasang", &[&v, &new])),
+                        Equal => (tr("Kiosy Browser sudah terpasang"), lang::trf("Versi {}, sama dengan installer ini", &[&v])),
+                        Greater => (tr("Kiosy Browser sudah terpasang"), lang::trf("Versi {} lebih baru dari installer ini ({})", &[&v, &new])),
                     }
                 }
             },
             (Page::Working, Mode::Remove) => (tr("Memadamkan api…"), format!("{:.0}%", self.shown * 100.0)),
-            (Page::Working, Mode::Update) => (tr("Memperbarui Madify…"), format!("{:.0}%", self.shown * 100.0)),
-            (Page::Working, _) if self.old.is_some() => (tr("Memperbarui Madify…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, Mode::Update) => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, _) if self.old.is_some() => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, _) => (tr("Menyalakan api…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Done, Mode::Remove) => (
-                tr("Madify sudah dicopot"),
-                if self.opts[0] { tr("Terima kasih sudah memakai Madify") } else { tr("Data kamu tetap disimpan di komputer ini") }.into(),
+                tr("Kiosy Browser sudah dicopot"),
+                if self.opts[0] { tr("Terima kasih sudah memakai Kiosy Browser") } else { tr("Data kamu tetap disimpan di komputer ini") }.into(),
             ),
             (Page::Done, _) => (
-                tr("Madify siap dipakai"),
+                tr("Kiosy Browser siap dipakai"),
                 if work::has_webview() { tr("Selamat menjelajah") } else { tr("Perlu WebView2 Runtime dari Microsoft untuk membuka situs") }.into(),
             ),
             (Page::Failed(e), _) => (if gone { tr("Pencopotan gagal") } else { tr("Pemasangan gagal") }, tr(e).into()),
@@ -337,12 +337,12 @@ impl Setup {
                     let newer = matches!(self.old, Some((_, Greater)));
                     let (go, open) = (rect(cx - s(206), s(420), s(200), s(48)), rect(cx + s(6), s(420), s(200), s(48)));
                     if newer {
-                        self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Madify"), Hit::Open, true);
+                        self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Kiosy Browser"), Hit::Open, true);
                     } else if less {
                         self.pill(&c, go, tr("Perbarui"), Hit::Go, true);
-                        self.pill(&c, open, tr("Buka Madify"), Hit::Open, false);
+                        self.pill(&c, open, tr("Buka Kiosy Browser"), Hit::Open, false);
                     } else {
-                        self.pill(&c, go, tr("Buka Madify"), Hit::Open, true);
+                        self.pill(&c, go, tr("Buka Kiosy Browser"), Hit::Open, true);
                         self.pill(&c, open, tr("Pasang ulang"), Hit::Go, false);
                     }
                 }
@@ -355,7 +355,7 @@ impl Setup {
                     self.pill(&c, rect(cx - s(110), s(440), s(220), s(48)), tr("Pasang sekarang"), Hit::Go, true);
                 }
                 (Page::Done, Mode::Remove) => self.pill(&c, rect(cx - s(100), s(420), s(200), s(48)), tr("Tutup"), Hit::Go, true),
-                (Page::Done, _) => self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Madify"), Hit::Go, true),
+                (Page::Done, _) => self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Kiosy Browser"), Hit::Go, true),
                 (Page::Failed(_), _) => self.pill(&c, rect(cx - s(100), s(420), s(200), s(48)), tr("Coba lagi"), Hit::Go, true),
                 _ => {}
             }
@@ -385,7 +385,7 @@ impl Setup {
             c.text("\u{E8BB}", &r, &self.icon, WHITE, CENTER);
             self.hits.push((r, Hit::Close));
         }
-        c.text(concat!("Madify ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x9a8fa8, CENTER);
+        c.text(concat!("Kiosy Browser ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x9a8fa8, CENTER);
         drop(c);
         buf.copy_to(dc, 0, 0);
     }
@@ -465,7 +465,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
     LRESULT(0)
 }
 
-/// Without a window, for WinGet and scripts. 0 success, 1 failure, 2 Madify is open, 3 a newer version is
+/// Without a window, for WinGet and scripts. 0 success, 1 failure, 2 Kiosy Browser is open, 3 a newer version is
 /// installed.
 fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
     let done = match mode {
@@ -500,7 +500,7 @@ fn main() {
         return;
     }
     let target = has("--update").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    // The uninstaller and updates use the language chosen in Madify.
+    // The uninstaller and updates use the language chosen in Kiosy Browser.
     let lang = [target.as_ref().and_then(|t| Some(t.parent()?.join("data"))), Some(work::data())]
         .into_iter()
         .flatten()
@@ -512,7 +512,7 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         startup();
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = w!("MadifySetup");
+        let class = w!("Kiosy BrowserSetup");
         RegisterClassW(&WNDCLASSW {
             hInstance: inst,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
@@ -525,7 +525,7 @@ fn main() {
         let dpi = GetDpiForSystem() as i32;
         let (w, h) = (W * dpi / 96, H * dpi / 96);
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let title = HSTRING::from(tr(if mode == Mode::Remove { "Copot Madify" } else { "Pasang Madify" }));
+        let title = HSTRING::from(tr(if mode == Mode::Remove { "Copot Kiosy Browser" } else { "Pasang Kiosy Browser" }));
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_APPWINDOW, class, &title, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
             (sw - w) / 2, (sh - h) / 2, w, h, None, None, Some(inst), None,

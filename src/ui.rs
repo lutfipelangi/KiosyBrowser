@@ -44,13 +44,13 @@ pub const DNS: [(&str, &str, &str); 8] = [
 
 const SECTIONS: [(&str, &str, &str); 9] = [
     ("Tampilan", "Wallpaper, warna, dan tema", "\u{E790}"),
-    ("Khas Madify", "Fitur yang lahir di Madify", "\u{ECAD}"),
+    ("Khas Kiosy Browser", "Fitur yang lahir di Kiosy Browser", "\u{ECAD}"),
     ("Performa", "Memori dan tab yang tidur", "\u{EC4A}"),
     ("Privasi", "Iklan, pelacak, dan jejak", "\u{EA18}"),
     ("Umum", "Bahasa, pencarian, dan penyimpanan", "\u{E713}"),
     ("Pintasan", "Semua tombol cepat", "\u{E765}"),
-    ("Akun", "Profil kamu di Madify", "\u{E77B}"),
-    ("DNS", "Server alamat yang dipakai Madify", "\u{E774}"),
+    ("Akun", "Profil kamu di Kiosy Browser", "\u{E77B}"),
+    ("DNS", "Server alamat yang dipakai Kiosy Browser", "\u{E774}"),
     ("Tentang", "Versi dan mesin", "\u{E946}"),
 ];
 
@@ -605,8 +605,8 @@ impl App {
             let b = rect(close.left - s(8) - bw, r.top + s(9), bw, s(36));
             self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.fetching);
             let l = r.left + s(62);
-            c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
-            let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");
+            c.text(&trf("Kiosy Browser {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
+            let sub = tr("Kiosy Browser dibuka ulang setelah diperbarui, tab kamu tetap ada");
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 
@@ -1233,7 +1233,7 @@ impl App {
 
                 self.mode_row(&c, row(y));
                 y += rh;
-                self.toggle_row(&c, row(y), "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Madify memakai warna gelap", 15);
+                self.toggle_row(&c, row(y), "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Kiosy Browser memakai warna gelap", 15);
                 y += rh;
                 let sel = SCALES.iter().position(|v| *v == self.set.scale).unwrap_or(1);
                 self.pick_row(&c, row(y), "Ukuran tampilan", "Tab, toolbar, dan menu. Halaman web tidak ikut", &["90%", "100%", "110%", "125%", "150%"], sel, SCALE);
@@ -1287,7 +1287,7 @@ impl App {
                 let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
                 let unloaded = self.tabs.iter().filter(|t| t.page == Page::Web && t.view.is_none()).count();
                 let own = self.mem.first().map_or(0.0, |m| m.1 as f64 / 1048576.0);
-                c.text(&trf("Aplikasi Madify {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(x + s(140), y + s(64), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
+                c.text(&trf("Aplikasi Kiosy Browser {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(x + s(140), y + s(64), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
                 c.text(&trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]), &rect(x + s(140), y + s(86), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
                 self.pill(&c, rect(right - s(132), y + s(48), s(132), s(38)), "\u{E950}", "Rincian", Hit::Set(BUTTON, 2), false);
                 y = card.bottom + gap;
@@ -1324,27 +1324,27 @@ impl App {
             }
             3 => {
                 let n = engine::BLOCK_COUNT.get();
-                self.toggle_row(&c, row(y), "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Madify dibuka", &[&n]), 0);
+                self.toggle_row(&c, row(y), "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Kiosy Browser dibuka", &[&n]), 0);
                 y += rh;
                 self.toggle_row(&c, row(y), "Tahan video otomatis", "Video dan suara menunggu sampai kamu mengeklik halamannya", 12);
                 y += rh;
                 self.button_row(&c, row(y), "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
                 y += rh;
-                self.button_row(&c, row(y), "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Madify", "Hapus data", 1, false);
+                self.button_row(&c, row(y), "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Kiosy Browser", "Hapus data", 1, false);
                 y += rh;
             }
             4 => {
-                self.pick_row(&c, row(y), "Bahasa", "Bahasa halaman web ikut berubah setelah Madify dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
+                self.pick_row(&c, row(y), "Bahasa", "Bahasa halaman web ikut berubah setelah Kiosy Browser dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
                 y += rh;
                 self.pick_row(&c, row(y), "Mesin pencari", "Dipakai saat ketikan bukan alamat", &ENGINES.map(|e| e.0), self.set.engine, ENGINE);
                 y += rh;
-                self.toggle_row(&c, row(y), "Pulihkan tab saat Madify dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
+                self.toggle_row(&c, row(y), "Pulihkan tab saat Kiosy Browser dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
                 y += rh;
                 if crate::store::package().is_none() {
                     if self.is_default {
-                        self.row_card(&c, row(y), "Browser default", "Tautan dari aplikasi lain dibuka di Madify", right, 0.0);
+                        self.row_card(&c, row(y), "Browser default", "Tautan dari aplikasi lain dibuka di Kiosy Browser", right, 0.0);
                     } else {
-                        self.button_row(&c, row(y), "Browser default", "Buka pengaturan Windows, lalu pilih Madify", "Jadikan default", 8, false);
+                        self.button_row(&c, row(y), "Browser default", "Buka pengaturan Windows, lalu pilih Kiosy Browser", "Jadikan default", 8, false);
                     }
                     y += rh;
                 }
@@ -1412,13 +1412,13 @@ impl App {
                 self.card(&c, &card, 0.0);
                 let cx = x + w / 2;
                 c.logo(cx - s(46), y + s(24), s(92));
-                c.text("Madify", &rect(x, y + s(126), w, s(40)), &self.fonts.head, k.text, CENTER);
+                c.text("Kiosy Browser", &rect(x, y + s(126), w, s(40)), &self.fonts.head, k.text, CENTER);
                 c.text(&trf("Versi {}", &[&env!("CARGO_PKG_VERSION")]), &rect(x, y + s(166), w, s(24)), &self.fonts.bold, ac, CENTER);
                 let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}", &[&engine::version()]);
                 c.text(&e, &rect(x + s(16), y + s(196), w - s(32), s(24)), &self.fonts.ui, k.dim, CENTER);
                 y = card.bottom + gap;
                 if crate::store::package().is_none() {
-                    self.toggle_row(&c, row(y), "Beri tahu versi baru", "Madify menanyakan rilis terbaru ke GitHub", 4);
+                    self.toggle_row(&c, row(y), "Beri tahu versi baru", "Kiosy Browser menanyakan rilis terbaru ke GitHub", 4);
                     y += rh;
                 }
                 self.button_row(&c, row(y), "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
@@ -1434,7 +1434,7 @@ impl App {
         self.card(&c, &nav, 0.0);
         c.logo(nav.left + s(15), nav.top + s(16), s(34));
         if wide {
-            c.text("Madify", &rect(nav.left + s(60), nav.top + s(14), nw - s(70), s(38)), &self.fonts.title, k.text, LEFT);
+            c.text("Kiosy Browser", &rect(nav.left + s(60), nav.top + s(14), nw - s(70), s(38)), &self.fonts.title, k.text, LEFT);
         }
         // In short windows the spacing tightens so that every menu entry stays visible.
         let step = ((nav.bottom - nav.top - s(76)) / SECTIONS.len() as i32).clamp(s(20), s(46));
@@ -1461,7 +1461,7 @@ impl App {
         }
     }
 
-    /// Gradient title ribbon, 88 high, with the Madify volcano. `taken` = width used by buttons at the right end.
+    /// Gradient title ribbon, 88 high, with the Kiosy Browser volcano. `taken` = width used by buttons at the right end.
     pub(super) fn hero(&self, c: &Canvas, r: RECT, title: &str, sub: &str, taken: i32) {
         let s = |v: i32| self.s(v);
         let (a, b) = self.grad();
@@ -1606,7 +1606,7 @@ impl App {
     fn pick_dns(&mut self, i: usize) {
         let own = DNS.len() - 1;
         if i >= own && (self.set.dns_own.is_empty() || self.set.dns == own) {
-            // The address is typed into the address box, the only permanent input box in Madify.
+            // The address is typed into the address box, the only permanent input box in Kiosy Browser.
             self.set_edit("dns:https://");
             self.typed = true;
             unsafe {
@@ -1670,7 +1670,7 @@ impl App {
         if self.env.is_some() && engine::dns_active() != self.dns_url() {
             self.button_row(c, r, "Terapkan sekarang", "Semua halaman yang terbuka akan dimuat ulang", "Terapkan", 7, true);
         } else {
-            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Madify" };
+            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Kiosy Browser" };
             let t = if self.set.dns == 0 { "DNS bawaan sistem dipakai" } else { "DNS pilihanmu dipakai" };
             self.row_card(c, r, t, safe, r.right - s(18), 0.0);
         }
@@ -2348,7 +2348,7 @@ impl App {
                     self.open_ask("Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.".into(), "Hapus", Some(Ev::ClearHistory), true)
                 }
                 Modal::ConfirmClearData => self.open_ask(
-                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Madify.".into(),
+                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Kiosy Browser.".into(),
                     "Hapus",
                     Some(Ev::ClearData),
                     true,
@@ -2471,7 +2471,7 @@ impl App {
         }
     }
 
-    /// Start Madify for another profile (a separate window). The new instance creates its own folder.
+    /// Start Kiosy Browser for another profile (a separate window). The new instance creates its own folder.
     pub(super) fn switch_profile(&self, name: &str) {
         if name == self.current_profile() {
             return;
@@ -2822,7 +2822,7 @@ impl App {
                                 c.round(&rect(r.left + s(12), r.top + s(11), s(44), s(44)), s(14), 0xf01a1522);
                                 c.logo(r.left + s(19), r.top + s(18), s(30));
                             }
-                            let who = self.account.as_ref().map_or("Madify", |a| &a.name);
+                            let who = self.account.as_ref().map_or("Kiosy Browser", |a| &a.name);
                             c.text(who, &rect(r.left + s(68), r.top + s(10), s(200), s(26)), &self.fonts.title, 0xffffff, LEFT);
                             c.text(&it.text, &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) }, &self.fonts.small, 0xffffff, LEFT);
                             continue;

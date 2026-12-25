@@ -8,9 +8,9 @@ use windows::Win32::System::LibraryLoader::{FindResourceW, LoadResource, LockRes
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 
-const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Madify");
+const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kiosy Browser");
 
-/// Madify.exe, stored as an ordinary resource (see build.rs) so that antivirus programs and curious users can
+/// Kiosy Browser.exe, stored as an ordinary resource (see build.rs) so that antivirus programs and curious users can
 /// find and inspect it.
 fn app() -> &'static [u8] {
     unsafe {
@@ -24,16 +24,16 @@ fn app() -> &'static [u8] {
 }
 
 /// The application is open, so its files cannot be replaced.
-pub const BUSY: &str = "Tutup Madify dulu, lalu coba lagi";
+pub const BUSY: &str = "Tutup Kiosy Browser dulu, lalu coba lagi";
 
 fn env(name: &str) -> PathBuf {
     std::env::var_os(name).unwrap_or_default().into()
 }
 pub fn home() -> PathBuf {
-    env("LOCALAPPDATA").join("Programs").join("Madify")
+    env("LOCALAPPDATA").join("Programs").join("Kiosy Browser")
 }
 pub fn data() -> PathBuf {
-    env("LOCALAPPDATA").join("Madify")
+    env("LOCALAPPDATA").join("Kiosy Browser")
 }
 fn links() -> [PathBuf; 2] {
     let desk = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }
@@ -44,7 +44,7 @@ fn links() -> [PathBuf; 2] {
             PathBuf::from(s)
         })
         .unwrap_or_default();
-    [desk.join("Madify.lnk"), env("APPDATA").join("Microsoft\\Windows\\Start Menu\\Programs\\Madify.lnk")]
+    [desk.join("Kiosy Browser.lnk"), env("APPDATA").join("Microsoft\\Windows\\Start Menu\\Programs\\Kiosy Browser.lnk")]
 }
 
 /// WebView2 Runtime is installed for all users or for this user.
@@ -59,9 +59,9 @@ pub fn has_webview() -> bool {
     })
 }
 
-/// An installed Madify: its exe and version. The exe must really exist, not just its registration.
+/// An installed Kiosy Browser: its exe and version. The exe must really exist, not just its registration.
 pub fn installed() -> Option<(PathBuf, String)> {
-    let exe = home().join("Madify.exe");
+    let exe = home().join("Kiosy Browser.exe");
     if !exe.exists() {
         return None;
     }
@@ -85,7 +85,7 @@ fn link(at: &Path, exe: &Path) -> Win<()> {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         l.SetPath(&HSTRING::from(exe))?;
         l.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(exe)))?;
-        l.SetDescription(w!("Madify Browser"))?;
+        l.SetDescription(w!("Kiosy Browser Browser"))?;
         l.cast::<IPersistFile>()?.Save(&HSTRING::from(at), true)
     }
 }
@@ -116,7 +116,7 @@ fn free(exe: &Path, wait: Duration) -> bool {
 fn put(exe: &Path) -> Result<(), String> {
     let app = app();
     if app.is_empty() {
-        return Err("Madify.exe".into());
+        return Err("Kiosy Browser.exe".into());
     }
     let new = exe.with_extension("new");
     let r = std::fs::write(&new, app).and_then(|_| std::fs::rename(&new, exe));
@@ -128,7 +128,7 @@ fn put(exe: &Path) -> Result<(), String> {
 
 pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> Result<PathBuf, String> {
     let dir = home();
-    let exe = dir.join("Madify.exe");
+    let exe = dir.join("Kiosy Browser.exe");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if !free(&exe, Duration::from_millis(1500)) {
         return Err(BUSY.into());
@@ -150,9 +150,9 @@ pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> R
     }
     step(0.9);
     let q = |p: &Path| format!("\"{}\"", p.display());
-    set(w!("DisplayName"), "Madify");
+    set(w!("DisplayName"), "Kiosy Browser");
     set(w!("DisplayVersion"), env!("CARGO_PKG_VERSION"));
-    set(w!("Publisher"), "Madify");
+    set(w!("Publisher"), "Kiosy Browser");
     set(w!("DisplayIcon"), &q(&exe));
     set(w!("InstallLocation"), &dir.display().to_string());
     set(w!("UninstallString"), &format!("{} --uninstall", q(&un)));
@@ -160,7 +160,7 @@ pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> R
     set_num(w!("NoModify"), 1);
     set_num(w!("NoRepair"), 1);
     set_num(w!("EstimatedSize"), ((app().len() + std::fs::metadata(&un).map_or(0, |m| m.len() as usize)) / 1024) as u32);
-    // The language chosen in the installer is used by Madify when it first opens.
+    // The language chosen in the installer is used by Kiosy Browser when it first opens.
     let cfg = data().join("pengaturan.json");
     if !cfg.exists() {
         let _ = std::fs::create_dir_all(data()).and_then(|_| std::fs::write(&cfg, format!("{{\"lang\":{lang}}}")));
@@ -171,7 +171,7 @@ pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> R
 
 /// Replace the exe that called for the update after it has closed. Shortcuts and data are not touched.
 pub fn update(exe: &Path, step: impl Fn(f32)) -> Result<PathBuf, String> {
-    if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("madify.exe")) || !exe.exists() {
+    if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Kiosy Browser.exe")) || !exe.exists() {
         return Err(exe.display().to_string());
     }
     if !free(exe, Duration::from_secs(20)) {
@@ -180,7 +180,7 @@ pub fn update(exe: &Path, step: impl Fn(f32)) -> Result<PathBuf, String> {
     step(0.4);
     put(exe)?;
     step(0.8);
-    if exe == home().join("Madify.exe") {
+    if exe == home().join("Kiosy Browser.exe") {
         let _ = std::env::current_exe().and_then(|me| std::fs::copy(me, home().join("Uninstall.exe")));
         set(w!("DisplayVersion"), env!("CARGO_PKG_VERSION"));
     }
@@ -188,10 +188,10 @@ pub fn update(exe: &Path, step: impl Fn(f32)) -> Result<PathBuf, String> {
     Ok(exe.into())
 }
 
-/// Only Madify's own files are deleted; the installation folder is removed when it is empty.
+/// Only Kiosy Browser's own files are deleted; the installation folder is removed when it is empty.
 pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String> {
     let dir = home();
-    let exe = dir.join("Madify.exe");
+    let exe = dir.join("Kiosy Browser.exe");
     if !free(&exe, Duration::from_millis(1500)) {
         return Err(BUSY.into());
     }
@@ -218,11 +218,11 @@ pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String>
         gone(&l)?;
     }
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, KEY) };
-    // The browser registration Madify creates when the user makes it the default.
+    // The browser registration Kiosy Browser creates when the user makes it the default.
     unsafe {
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\MadifyHTML"));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Madify"));
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Madify"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\Kiosy BrowserHTML"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Kiosy Browser"));
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Kiosy Browser"));
     }
     step(0.7);
     if with_data && data().exists() {
@@ -243,7 +243,7 @@ pub fn move_to_temp() -> bool {
 }
 
 /// Name of an uninstaller that was moved or copied out of the installation folder.
-const ASIDE: &str = "madify-uninstall-";
+const ASIDE: &str = "Kiosy Browser-uninstall-";
 
 /// Delete uninstallers left behind by an earlier run. A running program cannot delete itself, and starting a
 /// hidden command prompt to do it afterwards is what malware does, so the file simply waits in the temporary

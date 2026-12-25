@@ -1,8 +1,8 @@
 [package]
-name = "madify-setup"
-version = "1.2.2"
+name = "kiosy-browser-setup"
+version = "1.0.0"
 edition = "2021"
-description = "Madify installer and uninstaller"
+description = "Kiosy Browser installer and uninstaller"
 
 [dependencies]
 windows = { version = "0.62", features = [

@@ -1,5 +1,5 @@
 //! The DevTools window (F12, "Inspect") is opened by the web engine itself. Its window and initial settings are
-//! matched with Madify here: title bar color, icon, theme, and no Edge promotion page. Its language cannot be
+//! matched with Kiosy Browser here: title bar color, icon, theme, and no Edge promotion page. Its language cannot be
 //! changed: WebView2 only ships the English DevTools text.
 
 use crate::gfx::cr;
@@ -63,7 +63,7 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, _: u32, hwnd: HWND, object: i3
     }
 }
 
-/// Initial DevTools settings. The panel theme is only written when Madify's theme changes, so a choice made inside
+/// Initial DevTools settings. The panel theme is only written when Kiosy Browser's theme changes, so a choice made inside
 /// DevTools is not overwritten. Called before the web engine starts.
 pub fn prepare(root: &Path) {
     let file = root.join("Default").join("Preferences");
@@ -81,7 +81,7 @@ pub fn prepare(root: &Path) {
         Err(_) => return,
     };
     let mark = format!("{theme} {bar:06x}");
-    let old = v["devtools"]["preferences"]["madify"].as_str().map(String::from);
+    let old = v["devtools"]["preferences"]["Kiosy Browser"].as_str().map(String::from);
     if old.as_deref() == Some(&mark) {
         return;
     }
@@ -109,7 +109,7 @@ pub fn prepare(root: &Path) {
         v["devtools"]["preferences"] = serde_json::json!({});
     }
     let p = &mut v["devtools"]["preferences"];
-    p["madify"] = mark.into();
+    p["Kiosy Browser"] = mark.into();
     // The value itself is JSON text.
     if old.as_deref().and_then(|o| o.split(' ').next()) != Some(theme) {
         p["uiTheme"] = format!("\"{theme}\"").into();
@@ -118,7 +118,7 @@ pub fn prepare(root: &Path) {
         p["closeable-tabs"] = r#"{"welcome":false,"security":true,"heap-profiler":true,"resources":true,"lighthouse":true,"timeline":true,"network":true}"#.into();
         p["panel-selectedTab"] = "\"elements\"".into();
     }
-    let tmp = file.with_extension("madify");
+    let tmp = file.with_extension("Kiosy Browser");
     let _ = std::fs::create_dir_all(root.join("Default"));
     if std::fs::write(&tmp, v.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, &file);

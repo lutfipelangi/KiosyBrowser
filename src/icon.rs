@@ -1,4 +1,4 @@
-//! Site logos for bookmarks that have never been opened in Madify. Fetched directly from the site itself, without a
+//! Site logos for bookmarks that have never been opened in Kiosy Browser. Fetched directly from the site itself, without a
 //! middleman service that could see the bookmarks.
 
 use crate::engine::stream_bytes;
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn jadi_png() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let (w, p) = png(include_bytes!("../assets/madify.ico")).unwrap();
+        let (w, p) = png(include_bytes!("../assets/Kiosy Browser.ico")).unwrap();
         assert!(w == 64 && p.starts_with(b"\x89PNG"));
         assert!(png(b"<!doctype html><title>404</title>").is_none());
     }

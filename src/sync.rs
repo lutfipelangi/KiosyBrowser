@@ -1,5 +1,5 @@
 //! Data synchronization (bookmarks, settings, history) through the Google Drive appDataFolder. There is one file,
-//! `madify-sync.json`, on Drive. A newer version on Drive wins, but bookmarks and history that this device has not
+//! `Kiosy Browser-sync.json`, on Drive. A newer version on Drive wins, but bookmarks and history that this device has not
 //! sent yet are merged in first, not overwritten.
 use super::*;
 use crate::store::{self, Bookmark, Settings, Visit, ENGINES};
@@ -8,7 +8,7 @@ use crate::{engine, google, lang};
 /// Files that are synced. Session, window, and downloads are not: they are specific to each device. Neither are
 /// extensions: the list without the extension folders would be read as "removed".
 const SYNC_FILES: &[&str] = &["bookmark.json", "pengaturan.json", "riwayat.json"];
-const SYNC_NAME: &str = "madify-sync.json";
+const SYNC_NAME: &str = "Kiosy Browser-sync.json";
 
 pub enum SyncMsg {
     /// Newer data is on Drive: (timestamp, file content). Applied on the main thread.

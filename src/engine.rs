@@ -97,7 +97,7 @@ fn write_dns(root: &Path, url: &str) -> bool {
         std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     let Some(o) = v.as_object_mut() else { return false };
     o.insert("dns_over_https".into(), want);
-    let tmp = root.join("Local State.madify");
+    let tmp = root.join("Local State.Kiosy Browser");
     std::fs::create_dir_all(root).is_ok() && std::fs::write(&tmp, v.to_string()).is_ok() && std::fs::rename(&tmp, &file).is_ok()
 }
 
@@ -116,7 +116,7 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Kiosy Browser tidak membukanya")),
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
@@ -141,7 +141,7 @@ pub fn create_env(dir: &Path, dns: &str, grab: &str, lean: bool, soft: bool) -> 
         // pages per tab for three minutes to keep RAM use low.
         // mse-*: at most 60 MB of already played video is kept, instead of 150 MB.
         let mut args = "--process-per-site --mse-video-buffer-size-limit-mb=60 --mse-audio-buffer-size-limit-mb=6 --disable-features=msWebOOUI,msPdfOOUI --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2,BackForwardCacheTimeToLiveControl:time_to_live_seconds/180".to_string();
-        if let Ok(extra) = std::env::var("MADIFY_ARGS") {
+        if let Ok(extra) = std::env::var("Kiosy Browser_ARGS") {
             args = extra; // for comparing engine settings
         }
         // A size of 1 byte: nothing fits, so only the memory cache remains.
@@ -246,8 +246,8 @@ fn devtools(web: &ICoreWebView2, session: &str, method: &str, args: serde_json::
 }
 
 /// Name of the function used by `assets/skrip.js`.
-const RUN: &str = "madifyJalan";
-const READY: &str = "https://madify.invalid/siap";
+const RUN: &str = "Kiosy BrowserJalan";
+const READY: &str = "https://Kiosy Browser.invalid/siap";
 
 fn bind_scripts(web: &ICoreWebView2, session: &str, names: &[String]) {
     for n in names {
@@ -274,7 +274,7 @@ fn run_script(web: &ICoreWebView2, session: String, v: &serde_json::Value) {
             let e = &r["exceptionDetails"];
             e["exception"]["description"].as_str().or(e["text"].as_str())
         });
-        let js = format!("__madifySkrip.done({id},{})", json!(bad));
+        let js = format!("__Kiosy BrowserSkrip.done({id},{})", json!(bad));
         devtools(&w, &s, "Runtime.evaluate", json!({ "expression": js, "contextId": ctx }), |_| ());
     };
     if ask["main"] != true {
@@ -548,7 +548,7 @@ impl View {
                 Ok(w) => w.AddWebResourceRequestedFilterWithRequestSourceKinds(pattern, what, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
                 Err(_) => web.AddWebResourceRequestedFilter(pattern, what),
             };
-            watch(windows::core::w!("https://madify.invalid/*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+            watch(windows::core::w!("https://Kiosy Browser.invalid/*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
             if id != POP_ID {
                 // For the media menu: what `<video>` and `<audio>` load, and playlists loaded by scripts.
                 watch(windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA)?;
@@ -608,14 +608,14 @@ impl View {
                     &WebMessageReceivedEventHandler::create(Box::new(move |w, a| {
                         let Some(a) = a else { return Ok(()) };
                         let msg = read(|p| a.WebMessageAsJson(p));
-                        if msg.contains("\"__madify_add\"") {
+                        if msg.contains("\"__Kiosy Browser_add\"") {
                             // The id comes from the tab's address, not from the message: only store pages are
                             // listened to.
                             let at = w.map(|w| read(|p| w.Source(p))).unwrap_or_default();
                             if let Some(ext) = crate::crx::store_id(&at) {
                                 post(Ev::InstallCrx(ext.into()));
                             }
-                        } else if msg.len() < 1_000_000 && msg.contains("\"__madify_tr\"") {
+                        } else if msg.len() < 1_000_000 && msg.contains("\"__Kiosy Browser_tr\"") {
                             post(Ev::TrReq(id, msg));
                         }
                         Ok(())
@@ -655,12 +655,12 @@ impl View {
         Ok(())
     }
 
-    /// Madify introduces itself as Madify, not Edge: the Edg/ token is removed from the user agent and the brand
+    /// Kiosy Browser introduces itself as Kiosy Browser, not Edge: the Edg/ token is removed from the user agent and the brand
     /// list (Sec-CH-UA, navigator.userAgentData) is replaced.
     fn identity(&self) -> Res<()> {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
-            set.SetIsBuiltInErrorPageEnabled(false)?; // replaced by Madify's error page
+            set.SetIsBuiltInErrorPageEnabled(false)?; // replaced by Kiosy Browser's error page
             // WebView2's built-in password manager: offer to save credentials and fill them in. Its storage is
             // encrypted by the web engine (DPAPI) in the profile; private windows still store nothing. if-let
             // keeps this safe on old WebView2 runtimes.
@@ -675,13 +675,13 @@ impl View {
             let full = version();
             let full = full.split(' ').next().unwrap_or("").to_string();
             let major = full.split('.').next().unwrap_or("");
-            // "Google Chrome" is included so that sites (the Chrome Web Store among them) recognize Madify as an
-            // ordinary Chromium browser, not as Edge or an unknown browser; "Madify" stays as its real identity.
+            // "Google Chrome" is included so that sites (the Chrome Web Store among them) recognize Kiosy Browser as an
+            // ordinary Chromium browser, not as Edge or an unknown browser; "Kiosy Browser" stays as its real identity.
             let list = |engine: &str, own: &str, other: &str| {
                 serde_json::json!([
                     { "brand": "Chromium", "version": engine },
                     { "brand": "Google Chrome", "version": engine },
-                    { "brand": "Madify", "version": own },
+                    { "brand": "Kiosy Browser", "version": own },
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
@@ -690,7 +690,7 @@ impl View {
             let fix = BRANDS_JS.replace("$FULL", me).replace("$MAJOR", me.split('.').next().unwrap_or("1"));
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
-            // Chrome Web Store: remove the "switch to Chrome" pitches so that Madify's own flow is what shows.
+            // Chrome Web Store: remove the "switch to Chrome" pitches so that Kiosy Browser's own flow is what shows.
             let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
             // Ad cleanup for YouTube and Spotify, part of the ad blocker.
@@ -714,7 +714,7 @@ impl View {
             self.web.CallDevToolsProtocolMethod(windows::core::w!("Emulation.setUserAgentOverride"), &HSTRING::from(meta.to_string()), None)
         }
     }
-    /// Sites that support dark mode follow Madify's theme.
+    /// Sites that support dark mode follow Kiosy Browser's theme.
     pub fn post_msg(&self, json: &str) {
         let _ = unsafe { self.web.PostWebMessageAsJson(&HSTRING::from(json)) };
     }
@@ -723,13 +723,13 @@ impl View {
     }
     /// Install the translator on this page if it is not there yet, then translate.
     pub fn translate_page(&self, target: &str) {
-        let msg = serde_json::json!({ "__madify_tr": true, "cmd": "translate", "tl": crate::translate::valid_target(target) }).to_string();
+        let msg = serde_json::json!({ "__Kiosy Browser_tr": true, "cmd": "translate", "tl": crate::translate::valid_target(target) }).to_string();
         let web = self.web.clone();
         let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, _| unsafe { web.PostWebMessageAsJson(&HSTRING::from(&msg)) }));
         let _ = unsafe { self.web.ExecuteScript(&HSTRING::from(Self::translate_js()), &done) };
     }
     pub fn translate_restore(&self) {
-        self.post_msg(r#"{"__madify_tr":true,"cmd":"restore"}"#);
+        self.post_msg(r#"{"__Kiosy Browser_tr":true,"cmd":"restore"}"#);
     }
     /// Reinstall the quick translation script for the next pages, or remove it when turned off.
     fn quick_script(&self) {
@@ -770,7 +770,7 @@ impl View {
             let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
             let _ = unsafe { self.web.ExecuteScript(&HSTRING::from(Self::translate_js()), &done) };
         }
-        let msg = serde_json::json!({ "__madify_tr": true, "cmd": "config", "tl": crate::translate::valid_target(&tl), "quick": quick, "dark": LOOK.get().0 });
+        let msg = serde_json::json!({ "__Kiosy Browser_tr": true, "cmd": "config", "tl": crate::translate::valid_target(&tl), "quick": quick, "dark": LOOK.get().0 });
         self.post_msg(&msg.to_string());
     }
     pub fn scheme(&self) {
@@ -1125,7 +1125,7 @@ const P=HTMLMediaElement.prototype,real=P.play;
 P.play=function play(){return ok()?real.apply(this,arguments):Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.",'NotAllowedError'));};
 document.addEventListener('play',e=>{if(!ok()&&e.target instanceof HTMLMediaElement)e.target.pause();},true);})()"#;
 
-const READER_JS: &str = r#"(()=>{try{const ID='__madify_reader__';
+const READER_JS: &str = r#"(()=>{try{const ID='__Kiosy Browser_reader__';
 const old=document.getElementById(ID);
 if(old){old.remove();document.documentElement.style.overflow='';return 'off';}
 const score=e=>{let n=0;for(const p of e.querySelectorAll('p')){const t=(p.innerText||'').trim();if(t.length>20)n+=t.length;}return n;};
@@ -1200,22 +1200,22 @@ const g=Object.getOwnPropertyDescriptor(P,'brands'),h=P.getHighEntropyValues,j=P
 cv=l=>{const c=l.find(b=>/Chromium/.test(b.brand));return c?c.version:'$MAJOR'},
 f=(l,v)=>{let o=l.filter(b=>!/Edge/.test(b.brand));
 if(!o.some(b=>/Google Chrome/.test(b.brand)))o=o.concat({brand:'Google Chrome',version:cv(l)});
-if(!o.some(b=>/Madify/.test(b.brand)))o=o.concat({brand:'Madify',version:v});return o},
+if(!o.some(b=>/Kiosy Browser/.test(b.brand)))o=o.concat({brand:'Kiosy Browser',version:v});return o},
 w=o=>{if(o.brands)o.brands=f(o.brands,'$MAJOR');if(o.fullVersionList)o.fullVersionList=f(o.fullVersionList,'$FULL');return o};
 Object.defineProperty(P,'brands',{...g,get(){return f(g.get.call(this),'$MAJOR')}});
 P.getHighEntropyValues=function(x){return h.call(this,x).then(w)};P.toJSON=function(){return w(j.call(this))}})()"#;
 
 /// On the Chrome Web Store, Google shows a "Switch to Chrome" banner, promo popups, and an "Add to Chrome" button
-/// to non-Chrome browsers. Madify has its own "Install in Madify" button in the address box, so all of those are
-/// hidden to keep the store page clean and the identity Madify's.
+/// to non-Chrome browsers. Kiosy Browser has its own "Install in Kiosy Browser" button in the address box, so all of those are
+/// hidden to keep the store page clean and the identity Kiosy Browser's.
 const STOREFIX: &str = r#"(()=>{try{
 if(!/(^|\.)chromewebstore\.google\.com$/.test(location.hostname))return;
-// The "Add to Chrome" button, in any language, opens Madify's installation. Without this the web engine
+// The "Add to Chrome" button, in any language, opens Kiosy Browser's installation. Without this the web engine
 // shows its own dialog, which says Microsoft Edge.
 addEventListener('click',e=>{
   const b=e.target.closest&&e.target.closest('button,[role=button]');
   if(!b||!/chrome/i.test(b.innerText||'')||!/\/detail\//.test(location.pathname)||!window.chrome||!chrome.webview)return;
-  e.preventDefault();e.stopImmediatePropagation();chrome.webview.postMessage({__madify_add:true});
+  e.preventDefault();e.stopImmediatePropagation();chrome.webview.postMessage({__Kiosy Browser_add:true});
 },true);
 const BAD=['switch to chrome','get chrome','choose chrome','download chrome','install chrome','available on chrome','to add this extension','chuyển sang chrome','tải chrome','cài đặt chrome','beralih ke chrome','unduh chrome','cambiar a chrome','descargar chrome','切换到 chrome','下载 chrome'];
 const bad=s=>{s=(s||'').toLowerCase();return BAD.some(b=>s.includes(b))};
@@ -1357,7 +1357,7 @@ fn private_bytes(pid: u32) -> Option<u64> {
 
 /// Process names and their private memory (the same number as the Memory column in Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
-    let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
+    let mut out = vec![("Aplikasi Kiosy Browser (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
     let Some(list) = env
         .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
         .and_then(|e| unsafe { e.GetProcessInfos().ok() })

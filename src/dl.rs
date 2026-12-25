@@ -12,7 +12,7 @@ enum State { Run, Paused, Done, Stopped }
 pub struct Dl {
     tab: u64,
     op: Option<ICoreWebView2DownloadOperation>,
-    /// Set instead of `op` when Madify downloads the file itself (media).
+    /// Set instead of `op` when Kiosy Browser downloads the file itself (media).
     job: Option<std::sync::Arc<crate::media::Job>>,
     /// Written to the download list on disk (not for private windows and Ember tabs).
     keep: bool,
@@ -184,7 +184,7 @@ pub fn release_old() {
     HELD.with(|h| h.borrow_mut().retain(|x| x.2.elapsed() < Duration::from_secs(30)));
 }
 
-/// When Madify exits: hold the files until the web engine has really stopped, for at most 8 seconds.
+/// When Kiosy Browser exits: hold the files until the web engine has really stopped, for at most 8 seconds.
 pub fn release_after_engine() {
     let held = HELD.with(|h| std::mem::take(&mut *h.borrow_mut()));
     let Some(pid) = held.iter().map(|x| x.1).find(|p| *p != 0) else { return };
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn berkas_utuh() {
-        let f = std::env::temp_dir().join(format!("madify-uji-{}", std::process::id()));
+        let f = std::env::temp_dir().join(format!("Kiosy Browser-uji-{}", std::process::id()));
         std::fs::write(&f, [0; 5]).unwrap();
         assert!(complete(&f, 5) && !complete(&f, 6));
         std::fs::remove_file(&f).unwrap();

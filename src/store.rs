@@ -76,11 +76,11 @@ pub struct Settings {
     pub ask_dl: bool,
     /// The web engine draws without the graphics card.
     pub no_gpu: bool,
-    /// Sites without a dark mode are darkened while Madify itself is dark.
+    /// Sites without a dark mode are darkened while Kiosy Browser itself is dark.
     pub web_dark: bool,
     /// Menu icons use the theme color instead of one color each.
     pub plain_icons: bool,
-    /// Size of Madify's own interface in percent; web pages have their own zoom.
+    /// Size of Kiosy Browser's own interface in percent; web pages have their own zoom.
     pub scale: u32,
 }
 
@@ -183,7 +183,7 @@ pub struct Session {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place(pub i32, pub i32, pub i32, pub i32, pub bool);
 
-/// Package family name when Madify was installed from the Microsoft Store (MSIX), otherwise None.
+/// Package family name when Kiosy Browser was installed from the Microsoft Store (MSIX), otherwise None.
 pub fn package() -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128u32);
     let r = unsafe {
@@ -194,21 +194,21 @@ pub fn package() -> Option<String> {
 
 /// The base data folder (the main profile). Named profiles are nested under `profiles/`.
 fn base_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("MADIFY_DATA") {
+    if let Some(d) = std::env::var_os("Kiosy Browser_DATA") {
         return d.into();
     }
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()));
-    // Store package: Windows does not redirect LocalState, so Madify and WebView2 see the same files.
+    // Store package: Windows does not redirect LocalState, so Kiosy Browser and WebView2 see the same files.
     if let Some(p) = package() {
         return local.join("Packages").join(p).join("LocalState");
     }
-    // Portable mode: a "data" folder next to madify.exe.
+    // Portable mode: a "data" folder next to Kiosy Browser.exe.
     if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
         if d.is_dir() {
             return d;
         }
     }
-    local.join("Madify")
+    local.join("Kiosy Browser")
 }
 
 /// Strip unsafe characters from a profile name (prevents leaving the folder, limits the length).
@@ -330,7 +330,7 @@ pub fn one_line(t: &str) -> String {
 pub fn resolve(input: &str, engine: usize) -> String {
     let text = input.trim();
     let lower = text.to_ascii_lowercase();
-    if ["http://", "https://", "file:///", "madify://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
+    if ["http://", "https://", "file:///", "Kiosy Browser://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
         || lower == "about:blank"
     {
         return text.to_string();
@@ -622,7 +622,7 @@ mod tests {
         assert_eq!(resolve("192.168.1.1", 0), "http://192.168.1.1");
         assert_eq!(resolve("tokopedia.com/cari?q=a", 0), "https://tokopedia.com/cari?q=a");
         assert_eq!(resolve("C:\\a b\\x.html", 0), "file:///C:/a%20b/x.html");
-        assert_eq!(dotcom(" Madify ").as_deref(), Some("https://www.madify.com"));
+        assert_eq!(dotcom(" Kiosy Browser ").as_deref(), Some("https://www.Kiosy Browser.com"));
         assert!(dotcom("dua kata").is_none() && dotcom("situs.id").is_none() && dotcom("").is_none());
         assert_eq!(search("situs.com & b", 0), "https://www.google.com/search?q=situs.com+%26+b");
         assert_eq!(resolve("harga beras", 0), "https://www.google.com/search?q=harga+beras");
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn simpan_muat_dan_berkas_rusak() {
-        let d = std::env::temp_dir().join(format!("madify-uji-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("Kiosy Browser-uji-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let s = Settings { engine: 2, ..Default::default() };
         assert!(save(&d, "a.json", &s) && save(&d, "a.json", &s));
