@@ -3,7 +3,7 @@
 
 type Rgb = [f32; 3];
 
-pub const NAMES: [&str; 6] = ["Kawah", "Bara", "Aurora", "Batik Api", "Samudra", "Nebula"];
+pub const NAMES: [&str; 6] = ["Deep Space", "Bara", "Aurora", "Batik Api", "Samudra", "Nebula"];
 
 fn hash(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
@@ -71,7 +71,7 @@ fn ridge(x: f32, seed: f32, base: f32, amp: f32, scale: f32) -> f32 {
     base - amp * fbm(x * scale + seed, seed * 1.7, 5)
 }
 
-/// Time of day for the Crater sky: 0 morning, 1 noon, 2 evening, 3 night.
+/// Time of day for the sky: 0 morning, 1 noon, 2 evening, 3 night.
 pub fn phase(hour: u16) -> usize {
     match hour {
         5..=9 => 0,
@@ -82,61 +82,50 @@ pub fn phase(hour: u16) -> usize {
 }
 
 const SKY: [[u32; 5]; 4] = [
-    [0x26305e, 0x5b5290, 0xb8708f, 0xf09a78, 0xffd39a],
-    [0x17447e, 0x2f6ea6, 0x6fa3c2, 0xc9b9ac, 0xf0a47a],
-    [0x1b1240, 0x55215f, 0xad365c, 0xec643e, 0xffae52],
-    [0x0a0716, 0x1c0f33, 0x4a1741, 0x9a2b3f, 0xe8643a],
+    [0x030b17, 0x06192c, 0x092a3d, 0x0d3d4e, 0x115261],
+    [0x020914, 0x051628, 0x08263b, 0x0c374b, 0x0f4b5e],
+    [0x020712, 0x041224, 0x072034, 0x0a2e40, 0x0c3b4c],
+    [0x02060e, 0x040f1d, 0x06192a, 0x072336, 0x092d40],
 ];
 
-/// A volcano with a glowing crater, clouds of smoke, and rivers of lava.
-/// `heat` (0 to 1) sets the size of the eruption, `phase` the color of the sky.
+/// Deep space wallpaper in Kiosy's signature turquoise/teal theme: no volcano, only cosmic nebula, stars, and distant moons.
 fn kawah(x: f32, y: f32, ar: f32, heat: f32, phase: usize) -> Rgb {
-    let power = 0.4 + heat * 1.2; // 1 at medium heat
-    let cx = ar * 0.79; // beside the search box, so that the lava is visible
-    let (dx, top) = (x - cx, 0.40);
-    let mut c = ramp(&SKY[phase.min(3)], (y / 0.82).powf(1.35));
-    c = add(c, [1.0, 0.95, 0.9], stars(x, y, 0.16) * smooth(0.55, 0.1, y) * [0.25, 0.0, 0.4, 1.0][phase.min(3)]);
-    // smoke lit from below
-    let rise = (top - y).max(0.0);
-    let width = (0.05 + rise * 0.55) * (0.6 + 0.4 * power);
-    let sway = (fbm(y * 3.0, 4.0, 3) - 0.45) * rise * 1.6;
-    let s = fbm(x * 5.0 + 2.0, y * 5.0 + 9.0, 5);
-    let plume = smooth(1.0, 0.1, ((dx - sway) / width).abs()) * smooth(0.28, 0.72, s + 0.12) * smooth(0.0, 0.03, rise);
-    let lit = (-rise * 6.0 / power).exp();
-    c = mix(c, mix(hex(0x2a1a38), hex(0xff8a3c), lit), plume * 0.85);
-    let glow = (-((dx * 2.6).powi(2) + ((y - top) * 3.2).powi(2)).sqrt() * 4.2).exp();
-    c = add(c, hex(0xff6a24), glow * 0.9 * power);
-    // distant hills
-    let far = ridge(x, 11.0, 0.80, 0.16, 2.6);
-    if y > far {
-        c = mix(hex(0x5a1f45), hex(0x7d2b45), smooth(far, 1.0, y));
-    }
-    // the body of the mountain
-    let flank = 0.052 + ((y - top).max(0.0)).powf(1.45) * 1.55;
-    let rough = (fbm(x * 14.0, y * 14.0, 4) - 0.47) * 0.05;
-    let rim = top + 0.012 * (dx * 70.0).sin() + dx.abs() * 0.12;
-    if y > rim && dx.abs() + rough < flank {
-        let side = smooth(-0.35, 0.45, dx + rough * 4.0);
-        c = mix(hex(0x2b1430), hex(0x120a1c), side);
-        // winding lava flows that thin out toward the bottom
-        let down = y - top;
-        for (seed, lean, len) in [(3.0, 0.02, 0.55), (8.0, -0.22, 0.34), (15.0, 0.27, 0.40)] {
-            let path = lean * down + (fbm(down * 9.0, seed, 3) - 0.45) * 0.16 * smooth(0.0, 0.12, down);
-            let d = (dx - path).abs();
-            let fade = smooth(len * power, 0.0, down) * power.min(1.0);
-            c = add(c, hex(0xff4a12), (-d * 55.0 / power).exp() * fade * 0.75);
-            c = add(c, hex(0xffd060), smooth(0.0065 * power, 0.0, d) * fade);
+    let mut c = ramp(&SKY[phase.min(3)], (y * 0.92).clamp(0.0, 1.0));
+
+    // Nebula biru tosca & cyan halus
+    let (px, py) = (x * 1.35, y * 1.35);
+    let q = fbm(px + 2.1, py + 1.4, 4);
+    let n1 = fbm(px * 1.1 + q * 0.9, py * 1.1 - q * 0.6, 5);
+    let n2 = fbm(px * 1.8 - 3.2, py * 1.8 + 4.7, 4);
+    c = add(c, hex(0x06b6d4), smooth(0.38, 0.78, n1) * 0.16);
+    c = add(c, hex(0x2dd4bf), smooth(0.45, 0.85, n2) * 0.12);
+
+    // Aura lembut di tengah atas (belakang logo & kolom pencarian)
+    let glow = (-(((x - ar * 0.5) * 1.4).powi(2) + ((y - 0.36) * 2.1).powi(2)).sqrt() * 2.6).exp();
+    c = add(c, hex(0x14b8a6), glow * (0.14 + heat * 0.08));
+
+    // Planet / bulan kecil di kejauhan (tanpa planet besar)
+    for (mx, my, mr, col_a, col_b) in [
+        (ar * 0.81, 0.22, 0.022, 0x67e8f9, 0x082230),
+        (ar * 0.17, 0.76, 0.015, 0x5eead4, 0x072626),
+    ] {
+        let d = (x - mx).hypot(y - my);
+        let halo = (-d * 24.0).exp() * 0.22;
+        c = add(c, hex(col_a), halo);
+        if d < mr {
+            let light = smooth(mr, -mr * 0.3, (x - mx) * 0.7 + (y - my) * 0.7);
+            c = mix(hex(col_b), hex(col_a), light * 0.92);
         }
-        c = add(c, hex(0xff7a2c), smooth(0.05, 0.0, down) * 0.8);
     }
-    // forest in front
-    let near = ridge(x, 31.0, 0.98, 0.17, 3.4) - 0.012 * noise(x * 90.0, 2.0);
-    if y > near {
-        c = mix(hex(0x0d0714), hex(0x050308), smooth(near, 1.0, y));
-    }
-    // embers
-    let e = stars(x * 0.8 + y * 0.25, y * 0.9 + 7.0, 0.05) * smooth(0.55, 0.1, dx.abs()) * smooth(0.02, 0.2, y);
-    add(c, hex(0xffa040), e * 1.2 * power)
+
+    // Banyak bintang multi-lapis
+    c = add(c, [1.0, 1.0, 1.0], stars(x, y, 0.22) * 0.95);
+    c = add(c, hex(0x99f6e4), stars(x * 1.35 + 4.2, y * 1.35 + 2.7, 0.14) * 0.75);
+    c = add(c, hex(0xa5f3fc), stars(x * 0.72 + 9.1, y * 0.72 + 5.3, 0.09) * 0.65);
+
+    // Vignette lembut di pinggir layar
+    let v = ((x / ar - 0.5).powi(2) + (y - 0.5).powi(2)) * 1.15;
+    mix(c, [0.01, 0.02, 0.04], v.min(0.62))
 }
 
 /// Swaying tongues of flame, in the same colors as the logo.
@@ -262,7 +251,7 @@ fn nebula(x: f32, y: f32, ar: f32) -> Rgb {
 }
 
 /// Paint a scene into 0x00RRGGBB pixels, split over several threads.
-/// `heat` and `phase` are only used by the Crater.
+/// `heat` and `phase` are only used by the default scene.
 pub fn render(scene: usize, heat: f32, phase: usize, w: usize, h: usize) -> Vec<u32> {
     let still = [bara, bara, aurora, batik, samudra, nebula][scene.min(NAMES.len() - 1)];
     let f = move |x: f32, y: f32, ar: f32| if scene == 0 { kawah(x, y, ar, heat, phase) } else { still(x, y, ar) };
@@ -304,7 +293,6 @@ mod tests {
             assert!(p.iter().any(|c| *c != p[0]), "{} polos", NAMES[i]);
         }
         assert!(render(0, 0.5, 3, 0, 0).is_empty());
-        // Living Crater: heat and time of day really change the picture.
         let k = render(0, 0.0, 3, 160, 90);
         assert!(k != render(0, 1.0, 3, 160, 90) && k != render(0, 0.0, phase(12), 160, 90));
     }

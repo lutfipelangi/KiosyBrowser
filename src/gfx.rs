@@ -434,31 +434,14 @@ impl Canvas {
         }
     }
 
-    /// The Kiosy Browser logo: a letter M made of two tongues of flame, drawn as a vector.
+    /// The Kiosy Browser logo: loads the hummingbird logo from assets/logo.png.
     pub fn logo(&self, x: i32, y: i32, size: i32) {
-        const L: [f32; 38] = [
-            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54., 80., 49., 87.,
-            42., 80., 37., 72., 34., 63., 27., 73., 26., 84., 31., 96., 25., 96., 18., 96., 12., 96.,
-        ];
-        const R: [f32; 38] = [
-            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75., 96., 69., 96.,
-            74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87., 49., 87., 49., 87.,
-        ];
-        let x = self.at(&rect(x, y, size, size)).left;
-        let k = size as f32 / 100.0;
-        for (pts, top, bottom, a, b) in [(L, 16.0, 96.0, 0xffff_7a2f, 0xffa3_125e), (R, 3.0, 96.0, 0xffff_d84a, 0xffff_4b2b)] {
-            let p: Vec<PointF> = pts.chunks(2).map(|c| PointF { X: x as f32 + c[0] * k, Y: y as f32 + c[1] * k }).collect();
-            let (p1, p2) = (PointF { X: 0.0, Y: y as f32 + top * k - 1.0 }, PointF { X: 0.0, Y: y as f32 + bottom * k + 1.0 });
-            unsafe {
-                let (mut path, mut brush) = (null_mut(), null_mut());
-                GdipCreatePath(FillModeAlternate, &mut path);
-                GdipAddPathBeziers(path, p.as_ptr(), p.len() as i32);
-                GdipClosePathFigure(path);
-                GdipCreateLineBrush(&p1, &p2, a, b, WrapModeTileFlipXY, &mut brush);
-                GdipFillPath(self.g, brush as _, path);
-                GdipDeleteBrush(brush as _);
-                GdipDeletePath(path);
-            }
+        use std::sync::OnceLock;
+        static LOGO_BYTES: &[u8] = include_bytes!("../assets/logo.png");
+        static LOGO_IMG: OnceLock<Option<Image>> = OnceLock::new();
+        let img = LOGO_IMG.get_or_init(|| Image::from_bytes(LOGO_BYTES));
+        if let Some(img) = img {
+            self.image(img, &rect(x, y, size, size));
         }
     }
 

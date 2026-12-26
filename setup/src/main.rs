@@ -1,5 +1,5 @@
 //! Kiosy Browser's installer and uninstaller.
-//! Draws a deep-space interface with moving stars, subtle distant planets, and multi-directional lasers.
+//! Draws a deep-space interface in Kiosy's signature turquoise/teal theme.
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
 
@@ -30,12 +30,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const W: i32 = 820;
 const H: i32 = 540;
-// Tema warna Kiosy: Deep Space + Oranye/Emas Kolibri
-const RED: u32 = 0xffff_6a00;
-const GOLD: u32 = 0xffff_b833;
+// Tema warna Kiosy: Deep Space + Biru Tosca (Cyan/Teal)
+const RED: u32 = 0xff08_91b2;   // Biru tosca tua
+const GOLD: u32 = 0xff2d_d4bf;  // Biru tosca terang
 const WHITE: u32 = 0xffffff;
-const SOFT: u32 = 0xcad6f0;
-const SPACE_BG: u32 = 0x050914;
+const SOFT: u32 = 0xc2e0ec;
+const SPACE_BG: u32 = 0x040b14;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit { Close, Lang(usize), Opt(usize), Go, Cancel, Open }
@@ -185,8 +185,8 @@ impl Setup {
             c.round2(&grow(&r, self.s(6)), half + self.s(6), ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE, ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE);
             c.round2(&grow(&r, (g * self.s(2) as f32) as i32), half + self.s(2), RED, GOLD);
         } else {
-            c.round(&r, half, 0x55a8_c4ff);
-            c.round(&grow(&r, -self.s(1)), half - self.s(1), 0xff00_0000 | mix(0x10182b, 0x223354, g));
+            c.round(&r, half, 0x5575_e6f0);
+            c.round(&grow(&r, -self.s(1)), half - self.s(1), 0xff00_0000 | mix(0x0b1f2c, 0x163d52, g));
         }
         c.text(text, &r, &self.bold, WHITE, CENTER);
         self.hits.push((r, hit));
@@ -196,14 +196,14 @@ impl Setup {
         let s = |v: i32| v * self.dpi / 96;
         let r = rect(x, y, w, s(40));
         let g = if self.hover == Some(Hit::Opt(i)) { self.glow } else { 0.0 };
-        c.round(&r, s(20), 0xb8 << 24 | mix(0x0b1224, 0x1e2f52, g));
+        c.round(&r, s(20), 0xb8 << 24 | mix(0x081a24, 0x12394c, g));
         let b = rect(x + s(10), y + s(10), s(20), s(20));
         if self.opts[i] {
             c.round2(&b, s(7), RED, GOLD);
             c.text("\u{E73E}", &b, &self.icon, WHITE, CENTER);
         } else {
             c.round(&b, s(7), 0x55ff_ffff);
-            c.round(&grow(&b, -s(2)), s(5), 0xff0c_1426);
+            c.round(&grow(&b, -s(2)), s(5), 0xff09_1824);
         }
         c.text(text, &RECT { left: b.right + s(10), right: r.right - s(8), ..r }, &self.ui, WHITE, LEFT);
         self.hits.push((r, Hit::Opt(i)));
@@ -213,21 +213,21 @@ impl Setup {
         let s = |v: i32| v * self.dpi / 96;
         let all = rect(0, 0, w, h);
 
-        // 1. Latar belakang gradasi luar angkasa dalam (seperti kiosy.my.id)
-        c.round2(&all, 0, 0xff02_050d, 0xff09_1328);
+        // 1. Latar belakang gradasi luar angkasa dalam bernuansa biru tosca gelap
+        c.round2(&all, 0, 0xff02_070e, 0xff07_1d2b);
 
-        // Nebula lembut biru & oranye
+        // Nebula lembut biru tosca & cyan
         let neb1 = s(300);
-        c.round(&rect(s(70) - neb1 / 2, s(110) - neb1 / 2, neb1, neb1), neb1 / 2, 0x12 << 24 | 0x2b6bff);
+        c.round(&rect(s(70) - neb1 / 2, s(110) - neb1 / 2, neb1, neb1), neb1 / 2, 0x14 << 24 | 0x06b6d4);
         let neb2 = s(320);
-        c.round(&rect(w - s(80) - neb2 / 2, h - s(100) - neb2 / 2, neb2, neb2), neb2 / 2, 0x0f << 24 | 0xff7b1a);
+        c.round(&rect(w - s(80) - neb2 / 2, h - s(100) - neb2 / 2, neb2, neb2), neb2 / 2, 0x11 << 24 | 0x14b8a6);
         let neb3 = s(240);
-        c.round(&rect(w / 2 - neb3 / 2, s(168) - neb3 / 2, neb3, neb3), neb3 / 2, 0x12 << 24 | 0xffa63a);
+        c.round(&rect(w / 2 - neb3 / 2, s(168) - neb3 / 2, neb3, neb3), neb3 / 2, 0x14 << 24 | 0x2dd4bf);
 
-        // 2. Hanya planet/bulan kecil di kejauhan (planet besar dihilangkan agar natural)
+        // 2. Hanya planet/bulan kecil di kejauhan (senada biru tosca)
         let planets: [(f32, f32, i32, f32, f32, u32, u32); 2] = [
-            (0.79, 0.21, 14, -0.012, 0.004, 0x9fc2ff, 0x101c33),
-            (0.18, 0.78, 10, 0.015, -0.003, 0xffcf7a, 0x2b1b0a),
+            (0.79, 0.21, 14, -0.012, 0.004, 0x67e8f9, 0x0a2533),
+            (0.18, 0.78, 10, 0.015, -0.003, 0x5eead4, 0x082a2a),
         ];
         for (px, py, pr, vx, vy, c1, c2) in planets {
             let cx = ((px + t * vx).rem_euclid(1.2) - 0.1) * w as f32;
@@ -237,7 +237,7 @@ impl Setup {
         }
 
         // 3. Bintang bergerak (parallax & berkelap-kelip)
-        let star_colors = [0xffffff, 0xcfe4ff, 0xffe4b5, 0xa8c7ff];
+        let star_colors = [0xffffff, 0xcffafe, 0x99f6e4, 0xa5f3fc];
         for n in 0..200u32 {
             let bx = hash(n, 1);
             let by = hash(n, 2);
@@ -252,8 +252,8 @@ impl Setup {
             c.round(&rect(x as i32, y as i32, d, d), d / 2, (a << 24) | col);
         }
 
-        // 4. Sinar laser dari segala penjuru dengan tempo tidak sama
-        let laser_colors = [0xffa63a, 0x5cc4ff, 0xffffff, 0xff622e];
+        // 4. Sinar laser dari segala penjuru dengan tempo tidak sama (nuansa biru tosca)
+        let laser_colors = [0x2dd4bf, 0x22d3ee, 0xffffff, 0x06b6d4];
         for n in 0..10u32 {
             let period = 1.6 + hash(n, 10) * 3.4;
             let phase = (t / period + hash(n, 11)).fract();
@@ -295,7 +295,7 @@ impl Setup {
         // Gambar luar angkasa dalam
         self.paint_space(&c, w, h, t);
 
-        // Logo burung kolibri dengan aura glow & cincin progres
+        // Logo burung kolibri dengan aura glow biru tosca & cincin progres
         let (cx, cy) = (w / 2, s(168));
         let grow_in = bounce((t - 0.1) / 0.7);
         if t > 0.1 {
@@ -341,7 +341,7 @@ impl Setup {
                     }
                 }
             },
-            (Page::Working, Mode::Remove) => (tr("Memadamkan api…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, Mode::Remove) => (tr("Menghapus Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, Mode::Update) => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, _) if self.old.is_some() => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, _) => (tr("Memasang Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
@@ -412,7 +412,7 @@ impl Setup {
                     c.round2(&r, s(15), RED, GOLD);
                 } else {
                     let g = if self.hover == Some(Hit::Lang(i)) { self.glow } else { 0.0 };
-                    c.round(&r, s(15), ((90.0 + g * 90.0) as u32) << 24 | 0x0e1629);
+                    c.round(&r, s(15), ((90.0 + g * 90.0) as u32) << 24 | 0x0b1c29);
                 }
                 c.text(name, &r, &self.ui, WHITE, CENTER);
                 self.hits.push((r, Hit::Lang(i)));
@@ -422,11 +422,11 @@ impl Setup {
         if self.page != Page::Working {
             let r = rect(w - s(50), s(16), s(34), s(34));
             let g = if self.hover == Some(Hit::Close) { self.glow } else { 0.0 };
-            c.round(&r, s(17), ((90.0 + g * 140.0) as u32) << 24 | mix(0x0e1629, 0xe0263c, g));
+            c.round(&r, s(17), ((90.0 + g * 140.0) as u32) << 24 | mix(0x0b1c29, 0xe0263c, g));
             c.text("\u{E8BB}", &r, &self.icon, WHITE, CENTER);
             self.hits.push((r, Hit::Close));
         }
-        c.text(concat!("Kiosy Browser ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x8090b0, CENTER);
+        c.text(concat!("Kiosy Browser ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x7ba0b0, CENTER);
         drop(c);
         buf.copy_to(dc, 0, 0);
     }
