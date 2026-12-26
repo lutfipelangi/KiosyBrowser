@@ -351,6 +351,11 @@ impl Page {
         (Page::Downloads, "kiosy://downloads", "Unduhan"),
         (Page::Extensions, "kiosy://extensions", "Ekstensi"),
     ];
+    fn is_internal_url(url: &str) -> bool {
+        let url = url.trim().to_ascii_lowercase();
+        url.starts_with("kiosy://") || url.starts_with("kiosy browser://")
+    }
+
     fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
         let u = match u.as_str() {
@@ -872,7 +877,8 @@ impl App {
         }
         if self.tabs.is_empty() {
             let own = self.ext_newtab().filter(|_| self.set.welcomed);
-            self.add_tab(own.as_deref().unwrap_or("Kiosy Browser://home"), "");
+            self.add_tab(own.as_deref().unwrap_or("kiosy://home"), "");
+
         }
         self.activate(self.active);
         if !self.private && !self.set.welcomed {
@@ -1096,7 +1102,7 @@ impl App {
     // ---- tabs ----
 
     fn add_tab(&mut self, url: &str, title: &str) -> usize {
-        let internal = url.starts_with("Kiosy Browser://");
+        let internal = Page::is_internal_url(url);
         let id = self.next_id;
         self.next_id += 1;
         let blank = self.ext_newtab().filter(|u| u == url).unwrap_or_default();
@@ -1367,10 +1373,13 @@ impl App {
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
-        if url.to_ascii_lowercase().starts_with("Kiosy Browser://") {
-            self.cur().page = Page::from_url(url);
-            self.entered_page();
-        } else {
+if Page::is_internal_url(url) {
+    self.cur().page = Page::from_url(url);
+    self.cur().url.clear();
+    self.entered_page();
+} else {
+
+
             let icon = self.icons.get(host_of(url)).cloned();
             let t = self.cur();
             t.page = Page::Web;
@@ -1393,7 +1402,7 @@ impl App {
     }
 
     fn open_page(&mut self, p: Page) {
-        let url = p.info().map_or("Kiosy Browser://home", |x| x.1);
+        let url = p.info().map_or("kiosy://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
         } else if self.cur().page == Page::Home && self.cur().view.is_none() && self.cur().burn.is_none() {
@@ -3464,9 +3473,14 @@ mod tests {
 
     #[test]
     fn halaman_internal() {
-        assert!(Page::from_url("Kiosy Browser://HISTORY/") == Page::History);
-        assert!(Page::from_url("Kiosy Browser://pengaturan") == Page::Settings);
-        assert!(Page::from_url("Kiosy Browser://ngawur") == Page::Home);
+        assert!(Page::is_internal_url("Kiosy Browser://settings"));
+        assert!(Page::is_internal_url("kiosy://settings"));
+        assert!(Page::is_internal_url("KIOSY://SETTINGS"));
+        assert!(!Page::is_internal_url("https://example.com"));
+        assert_eq!(Page::from_url("Kiosy Browser://HISTORY/"), Page::History);
+        assert_eq!(Page::from_url("Kiosy Browser://pengaturan"), Page::Settings);
+        assert_eq!(Page::from_url("kiosy://settings"), Page::Settings);
+        assert_eq!(Page::from_url("Kiosy Browser://ngawur"), Page::Home);
         assert_eq!(cr(0x112233).0, 0x332211);
     }
 }
