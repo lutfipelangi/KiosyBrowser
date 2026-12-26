@@ -343,23 +343,29 @@ enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensio
 
 impl Page {
     const INTERNAL: [(Page, &'static str, &'static str); 7] = [
-        (Page::Home, "Kiosy Browser://home", "Tab baru"),
-        (Page::History, "Kiosy Browser://history", "Riwayat"),
-        (Page::Bookmarks, "Kiosy Browser://bookmarks", "Bookmark"),
-        (Page::Settings, "Kiosy Browser://settings", "Pengaturan"),
-        (Page::Memory, "Kiosy Browser://memory", "Pemakaian memori"),
-        (Page::Downloads, "Kiosy Browser://downloads", "Unduhan"),
-        (Page::Extensions, "Kiosy Browser://extensions", "Ekstensi"),
+        (Page::Home, "kiosy://home", "Tab baru"),
+        (Page::History, "kiosy://history", "Riwayat"),
+        (Page::Bookmarks, "kiosy://bookmarks", "Bookmark"),
+        (Page::Settings, "kiosy://settings", "Pengaturan"),
+        (Page::Memory, "kiosy://memory", "Pemakaian memori"),
+        (Page::Downloads, "kiosy://downloads", "Unduhan"),
+        (Page::Extensions, "kiosy://extensions", "Ekstensi"),
     ];
     fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
-        // Old names from pre-release versions, so that saved tabs still open.
         let u = match u.as_str() {
-            "Kiosy Browser://riwayat" => "Kiosy Browser://history",
-            "Kiosy Browser://bookmark" => "Kiosy Browser://bookmarks",
-            "Kiosy Browser://pengaturan" => "Kiosy Browser://settings",
-            "Kiosy Browser://memori" => "Kiosy Browser://memory",
-            "Kiosy Browser://unduhan" => "Kiosy Browser://downloads",
+            "kiosy://riwayat" | "kiosy browser://riwayat" => "kiosy://history",
+            "kiosy://bookmark" | "kiosy browser://bookmark" => "kiosy://bookmarks",
+            "kiosy://pengaturan" | "kiosy browser://pengaturan" => "kiosy://settings",
+            "kiosy://memori" | "kiosy browser://memori" => "kiosy://memory",
+            "kiosy://unduhan" | "kiosy browser://unduhan" => "kiosy://downloads",
+            "kiosy browser://home" => "kiosy://home",
+            "kiosy browser://history" => "kiosy://history",
+            "kiosy browser://bookmarks" => "kiosy://bookmarks",
+            "kiosy browser://settings" => "kiosy://settings",
+            "kiosy browser://memory" => "kiosy://memory",
+            "kiosy browser://downloads" => "kiosy://downloads",
+            "kiosy browser://extensions" => "kiosy://extensions",
             u => u,
         };
         Self::INTERNAL.iter().find(|p| p.1 == u).map_or(Page::Home, |p| p.0)
@@ -368,6 +374,7 @@ impl Page {
         Self::INTERNAL.iter().find(|p| p.0 == self)
     }
 }
+
 
 struct Tab {
     id: u64,
