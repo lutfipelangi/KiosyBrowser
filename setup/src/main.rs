@@ -1,5 +1,5 @@
-//! Kiosy Browser's installer and uninstaller. One exe that draws its own interface with the built-in Fire theme. The lava
-//! in the background follows the progress: it lights up while installing and goes out while removing.
+//! Kiosy Browser's installer and uninstaller.
+//! Draws a deep-space interface with moving stars, subtle distant planets, and multi-directional lasers.
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
 
@@ -30,11 +30,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const W: i32 = 820;
 const H: i32 = 540;
-const RED: u32 = 0xffe0_2a55;
-const GOLD: u32 = 0xffff_a63a;
+// Tema warna Kiosy: Deep Space + Oranye/Emas Kolibri
+const RED: u32 = 0xffff_6a00;
+const GOLD: u32 = 0xffff_b833;
 const WHITE: u32 = 0xffffff;
-const SOFT: u32 = 0xd9cfe2;
-const LEVELS: usize = 9;
+const SOFT: u32 = 0xcad6f0;
+const SPACE_BG: u32 = 0x050914;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit { Close, Lang(usize), Opt(usize), Go, Cancel, Open }
@@ -45,7 +46,7 @@ enum Mode { Install, Update, Remove }
 #[derive(PartialEq)]
 enum Page { Ready, Working, Done, Failed(String) }
 
-enum Note { Step(f32), End(Result<PathBuf, String>), Sky(usize, Vec<u32>) }
+enum Note { Step(f32), End(Result<PathBuf, String>) }
 
 struct Setup {
     hwnd: HWND,
@@ -57,16 +58,13 @@ struct Setup {
     opts: [bool; 2],
     born: Instant,
     since: Instant,
-    /// The real progress, and the value being shown (which catches up smoothly).
     goal: f32,
     shown: f32,
     end: Option<Result<PathBuf, String>>,
     exe: Option<PathBuf>,
-    /// The installed version, and how it compares to the one in this installer.
     old: Option<(String, std::cmp::Ordering)>,
     rx: Receiver<Note>,
     tx: std::sync::mpsc::Sender<Note>,
-    sky: Vec<Option<Surface>>,
     hits: Vec<(RECT, Hit)>,
     hover: Option<Hit>,
     glow: f32,
@@ -92,6 +90,10 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
 }
 fn grow(r: &RECT, d: i32) -> RECT {
     RECT { left: r.left - d, top: r.top - d, right: r.right + d, bottom: r.bottom + d }
+}
+fn hash(n: u32, k: u32) -> f32 {
+    let x = n.wrapping_mul(7919).wrapping_add(k.wrapping_mul(104_729));
+    ((x ^ (x >> 13)).wrapping_mul(1274126177) % 10000) as f32 / 10000.0
 }
 
 impl Setup {
@@ -128,17 +130,11 @@ impl Setup {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
-    /// One step: receive news from the worker and move the displayed number.
     fn tick(&mut self) {
         while let Ok(n) = self.rx.try_recv() {
             match n {
                 Note::Step(v) => self.goal = v,
                 Note::End(r) => self.end = Some(r),
-                Note::Sky(i, px) => {
-                    let dc = unsafe { GetDC(Some(self.hwnd)) };
-                    self.sky[i] = Some(Surface::from_pixels(dc, &px, self.s(W), self.s(H)));
-                    unsafe { ReleaseDC(Some(self.hwnd), dc) };
-                }
             }
         }
         if self.page == Page::Working {
@@ -189,29 +185,100 @@ impl Setup {
             c.round2(&grow(&r, self.s(6)), half + self.s(6), ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE, ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE);
             c.round2(&grow(&r, (g * self.s(2) as f32) as i32), half + self.s(2), RED, GOLD);
         } else {
-            c.round(&r, half, 0x70ff_ffff);
-            c.round(&grow(&r, -self.s(1)), half - self.s(1), 0xff00_0000 | mix(0x2a1d38, 0x5a4470, g));
+            c.round(&r, half, 0x55a8_c4ff);
+            c.round(&grow(&r, -self.s(1)), half - self.s(1), 0xff00_0000 | mix(0x10182b, 0x223354, g));
         }
         c.text(text, &r, &self.bold, WHITE, CENTER);
         self.hits.push((r, hit));
     }
 
-    /// A checkbox in a dark pill, centered at `cx`.
     fn check(&mut self, c: &Canvas, x: i32, y: i32, w: i32, text: &str, i: usize) {
         let s = |v: i32| v * self.dpi / 96;
         let r = rect(x, y, w, s(40));
         let g = if self.hover == Some(Hit::Opt(i)) { self.glow } else { 0.0 };
-        c.round(&r, s(20), 0xb0 << 24 | mix(0x160e20, 0x4a3560, g));
+        c.round(&r, s(20), 0xb8 << 24 | mix(0x0b1224, 0x1e2f52, g));
         let b = rect(x + s(10), y + s(10), s(20), s(20));
         if self.opts[i] {
             c.round2(&b, s(7), RED, GOLD);
             c.text("\u{E73E}", &b, &self.icon, WHITE, CENTER);
         } else {
             c.round(&b, s(7), 0x55ff_ffff);
-            c.round(&grow(&b, -s(2)), s(5), 0xff1c_1326);
+            c.round(&grow(&b, -s(2)), s(5), 0xff0c_1426);
         }
         c.text(text, &RECT { left: b.right + s(10), right: r.right - s(8), ..r }, &self.ui, WHITE, LEFT);
         self.hits.push((r, Hit::Opt(i)));
+    }
+
+    fn paint_space(&self, c: &Canvas, w: i32, h: i32, t: f32) {
+        let s = |v: i32| v * self.dpi / 96;
+        let all = rect(0, 0, w, h);
+
+        // 1. Latar belakang gradasi luar angkasa dalam (seperti kiosy.my.id)
+        c.round2(&all, 0, 0xff02_050d, 0xff09_1328);
+
+        // Nebula lembut biru & oranye
+        let neb1 = s(300);
+        c.round(&rect(s(70) - neb1 / 2, s(110) - neb1 / 2, neb1, neb1), neb1 / 2, 0x12 << 24 | 0x2b6bff);
+        let neb2 = s(320);
+        c.round(&rect(w - s(80) - neb2 / 2, h - s(100) - neb2 / 2, neb2, neb2), neb2 / 2, 0x0f << 24 | 0xff7b1a);
+        let neb3 = s(240);
+        c.round(&rect(w / 2 - neb3 / 2, s(168) - neb3 / 2, neb3, neb3), neb3 / 2, 0x12 << 24 | 0xffa63a);
+
+        // 2. Hanya planet/bulan kecil di kejauhan (planet besar dihilangkan agar natural)
+        let planets: [(f32, f32, i32, f32, f32, u32, u32); 2] = [
+            (0.79, 0.21, 14, -0.012, 0.004, 0x9fc2ff, 0x101c33),
+            (0.18, 0.78, 10, 0.015, -0.003, 0xffcf7a, 0x2b1b0a),
+        ];
+        for (px, py, pr, vx, vy, c1, c2) in planets {
+            let cx = ((px + t * vx).rem_euclid(1.2) - 0.1) * w as f32;
+            let cy = ((py + t * vy).rem_euclid(1.2) - 0.1) * h as f32;
+            let r = s(pr);
+            c.round2(&rect(cx as i32 - r, cy as i32 - r, r * 2, r * 2), r, 0xd8 << 24 | c1, 0xd8 << 24 | c2);
+        }
+
+        // 3. Bintang bergerak (parallax & berkelap-kelip)
+        let star_colors = [0xffffff, 0xcfe4ff, 0xffe4b5, 0xa8c7ff];
+        for n in 0..200u32 {
+            let bx = hash(n, 1);
+            let by = hash(n, 2);
+            let spd = 0.006 + hash(n, 3) * 0.022;
+            let ang = hash(n, 4) * std::f32::consts::TAU;
+            let x = (bx + t * spd * ang.cos()).rem_euclid(1.0) * w as f32;
+            let y = (by + t * spd * ang.sin()).rem_euclid(1.0) * h as f32;
+            let tw = (t * (1.2 + hash(n, 5) * 2.8) + hash(n, 6) * 6.28).sin() * 0.5 + 0.5;
+            let a = (60.0 + tw * 195.0) as u32;
+            let d = s(1) + if hash(n, 7) > 0.88 { s(2) } else if hash(n, 7) > 0.55 { s(1) } else { 0 };
+            let col = star_colors[(n as usize) % star_colors.len()];
+            c.round(&rect(x as i32, y as i32, d, d), d / 2, (a << 24) | col);
+        }
+
+        // 4. Sinar laser dari segala penjuru dengan tempo tidak sama
+        let laser_colors = [0xffa63a, 0x5cc4ff, 0xffffff, 0xff622e];
+        for n in 0..10u32 {
+            let period = 1.6 + hash(n, 10) * 3.4;
+            let phase = (t / period + hash(n, 11)).fract();
+            if phase > 0.45 {
+                continue;
+            }
+            let p = phase / 0.45;
+            let edge = n % 4;
+            let (sx, sy, ex, ey) = match edge {
+                0 => (hash(n, 12) * w as f32, -20.0, hash(n, 13) * w as f32, h as f32 + 20.0),
+                1 => (w as f32 + 20.0, hash(n, 12) * h as f32, -20.0, hash(n, 13) * h as f32),
+                2 => (hash(n, 12) * w as f32, h as f32 + 20.0, hash(n, 13) * w as f32, -20.0),
+                _ => (-20.0, hash(n, 12) * h as f32, w as f32 + 20.0, hash(n, 13) * h as f32),
+            };
+            let col = laser_colors[(n as usize) % laser_colors.len()];
+            let head_a = ((1.0 - p) * 230.0) as u32;
+            for k in 0..12 {
+                let tail = (p - k as f32 * 0.012).clamp(0.0, 1.0);
+                let lx = sx + (ex - sx) * tail;
+                let ly = sy + (ey - sy) * tail;
+                let a = (head_a * (12 - k) as u32) / 12;
+                let d = if k == 0 { s(3) } else { s(2) };
+                c.round(&rect(lx as i32, ly as i32, d, d), d / 2, (a << 24) | col);
+            }
+        }
     }
 
     fn paint(&mut self, dc: HDC) {
@@ -221,46 +288,22 @@ impl Setup {
         let buf = Surface::new(dc, w, h);
         let c = Canvas::new(&buf);
         let all = rect(0, 0, w, h);
-        c.fill(&all, 0x120a1c);
+        c.fill(&all, SPACE_BG);
         self.hits.clear();
         let t = self.born.elapsed().as_secs_f32();
 
-        // background: a mountain with lava as high as the progress
-        let heat = match (self.mode, &self.page) {
-            (Mode::Remove, Page::Ready | Page::Failed(_)) => 0.7,
-            (Mode::Remove, Page::Working) => 0.7 * (1.0 - self.shown),
-            (Mode::Remove, Page::Done) => 0.0,
-            (_, Page::Ready | Page::Failed(_)) => 0.15,
-            (_, Page::Working) => 0.15 + 0.85 * self.shown,
-            (_, Page::Done) => 1.0,
-        };
-        let want = (heat * (LEVELS - 1) as f32).round() as usize;
-        let near = (0..LEVELS).filter(|i| self.sky[*i].is_some()).min_by_key(|i| i.abs_diff(want));
-        if let Some(sf) = near.and_then(|i| self.sky[i].as_ref()) {
-            sf.copy_to(buf.dc, 0, 0);
-        }
-        c.shade(&all, ((230.0 - 120.0 * ease(t / 0.9)) as u32) << 24 | 0x0c0714);
+        // Gambar luar angkasa dalam
+        self.paint_space(&c, w, h, t);
 
-        // embers; the hotter, the more
-        let sparks = 14 + (heat * 46.0) as u32;
-        for n in 0..sparks {
-            let r = |k: u32| ((n * 7919 + k * 104_729) % 1000) as f32 / 1000.0;
-            let life = (t * (0.08 + r(1) * 0.14) + r(2)).fract();
-            let x = w as f32 * r(3) + (t * (0.6 + r(4)) + r(5) * 6.3).sin() * s(22) as f32;
-            let d = s(2) + (r(6) * s(4) as f32) as i32;
-            let a = ((life * 3.14).sin() * 200.0) as u32;
-            c.round(&rect(x as i32, (h as f32 * (1.05 - life * 1.1)) as i32, d, d), d / 2, a << 24 | mix(RED, GOLD, r(7)));
-        }
-
-        // logo with a progress ring
+        // Logo burung kolibri dengan aura glow & cincin progres
         let (cx, cy) = (w / 2, s(168));
         let grow_in = bounce((t - 0.1) / 0.7);
         if t > 0.1 {
-            let pulse = 1.0 + (t * 2.2).sin() * 0.03;
+            let pulse = 1.0 + (t * 2.2).sin() * 0.035;
             for q in 1..=5 {
                 let r = (s(30 + q * 18) as f32 * grow_in * pulse) as i32;
-                let col = if self.mode == Mode::Remove && self.page == Page::Done { 0x8a7a9a } else { RED & WHITE };
-                c.round(&rect(cx - r, cy - r, r * 2, r * 2), r, 0x14 << 24 | col);
+                let col = if self.mode == Mode::Remove && self.page == Page::Done { 0x6b7b99 } else { GOLD & WHITE };
+                c.round(&rect(cx - r, cy - r, r * 2, r * 2), r, 0x12 << 24 | col);
             }
             let d = (s(108) as f32 * grow_in).max(2.0) as i32;
             c.logo(cx - d / 2, cy - d / 2, d);
@@ -268,13 +311,12 @@ impl Setup {
         if self.page == Page::Working || self.page == Page::Done {
             let r = s(94);
             let ring = rect(cx - r, cy - r, r * 2, r * 2);
-            c.arc(&ring, s(6), 0x40ff_ffff, 0.0, 360.0);
+            c.arc(&ring, s(6), 0x35ff_ffff, 0.0, 360.0);
             let part = if self.page == Page::Done { 1.0 } else { self.shown };
             if part > 0.0 {
                 c.arc(&ring, s(6), GOLD, -90.0, 360.0 * part);
             }
             if self.page == Page::Done {
-                // a wave of light when finished
                 let p = self.since.elapsed().as_secs_f32() / 1.1;
                 if p < 1.0 {
                     let r = r + (s(260) as f32 * ease(p)) as i32;
@@ -283,7 +325,7 @@ impl Setup {
             }
         }
 
-        // text
+        // Teks judul & subjudul
         let gone = self.mode == Mode::Remove;
         let (title, sub): (&str, String) = match (&self.page, self.mode) {
             (Page::Ready, Mode::Remove) => (tr("Copot Kiosy Browser"), tr("Aplikasi dan pintasannya akan dihapus dari komputer ini").into()),
@@ -302,7 +344,7 @@ impl Setup {
             (Page::Working, Mode::Remove) => (tr("Memadamkan api…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, Mode::Update) => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, _) if self.old.is_some() => (tr("Memperbarui Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
-            (Page::Working, _) => (tr("Menyalakan api…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, _) => (tr("Memasang Kiosy Browser…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Done, Mode::Remove) => (
                 tr("Kiosy Browser sudah dicopot"),
                 if self.opts[0] { tr("Terima kasih sudah memakai Kiosy Browser") } else { tr("Data kamu tetap disimpan di komputer ini") }.into(),
@@ -316,12 +358,12 @@ impl Setup {
         let p = ease((t - 0.35) / 0.6);
         let dy = (s(22) as f32 * (1.0 - p)) as i32;
         if p > 0.0 {
-            c.text(title, &rect(0, s(282) + dy, w, s(48)), &self.big, mix(0x1a1020, WHITE, p), CENTER);
+            c.text(title, &rect(0, s(282) + dy, w, s(48)), &self.big, mix(SPACE_BG, WHITE, p), CENTER);
             let f = if self.page == Page::Working { &self.head } else { &self.ui };
-            c.text(&sub, &rect(s(20), s(330) + dy, w - s(40), s(28)), f, mix(0x1a1020, SOFT, p), CENTER);
+            c.text(&sub, &rect(s(20), s(330) + dy, w - s(40), s(28)), f, mix(SPACE_BG, SOFT, p), CENTER);
         }
 
-        // options and buttons
+        // Opsi & tombol
         if p > 0.4 {
             match (&self.page, self.mode) {
                 (Page::Ready, Mode::Remove) => {
@@ -332,7 +374,6 @@ impl Setup {
                     self.pill(&c, rect(cx + s(6), s(440), s(200), s(48)), tr("Tidak jadi"), Hit::Cancel, false);
                 }
                 (Page::Ready, _) if self.old.is_some() => {
-                    // Already installed: update when older, otherwise just open it.
                     let less = matches!(self.old, Some((_, Less)));
                     let newer = matches!(self.old, Some((_, Greater)));
                     let (go, open) = (rect(cx - s(206), s(420), s(200), s(48)), rect(cx + s(6), s(420), s(200), s(48)));
@@ -361,7 +402,7 @@ impl Setup {
             }
         }
 
-        // language choices at the top left, close button at the top right
+        // Pilihan bahasa kiri atas & tombol tutup kanan atas
         if self.page == Page::Ready {
             let mut x = s(20);
             for (i, (name, _)) in lang::LANGS.iter().enumerate() {
@@ -371,7 +412,7 @@ impl Setup {
                     c.round2(&r, s(15), RED, GOLD);
                 } else {
                     let g = if self.hover == Some(Hit::Lang(i)) { self.glow } else { 0.0 };
-                    c.round(&r, s(15), ((90.0 + g * 90.0) as u32) << 24 | 0x1c1326);
+                    c.round(&r, s(15), ((90.0 + g * 90.0) as u32) << 24 | 0x0e1629);
                 }
                 c.text(name, &r, &self.ui, WHITE, CENTER);
                 self.hits.push((r, Hit::Lang(i)));
@@ -381,17 +422,16 @@ impl Setup {
         if self.page != Page::Working {
             let r = rect(w - s(50), s(16), s(34), s(34));
             let g = if self.hover == Some(Hit::Close) { self.glow } else { 0.0 };
-            c.round(&r, s(17), ((90.0 + g * 140.0) as u32) << 24 | mix(0x1c1326, 0xe0263c, g));
+            c.round(&r, s(17), ((90.0 + g * 140.0) as u32) << 24 | mix(0x0e1629, 0xe0263c, g));
             c.text("\u{E8BB}", &r, &self.icon, WHITE, CENTER);
             self.hits.push((r, Hit::Close));
         }
-        c.text(concat!("Kiosy Browser ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x9a8fa8, CENTER);
+        c.text(concat!("Kiosy Browser ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x8090b0, CENTER);
         drop(c);
         buf.copy_to(dc, 0, 0);
     }
 
     fn at(&self, x: i32, y: i32) -> Option<Hit> {
-        // The buttons are recorded in layout coordinates, which are mirrored in Arabic.
         let x = gfx::side_x(x, 1, W * self.dpi / 96);
         self.hits.iter().rev().find(|(r, _)| hit(r, x, y)).map(|(_, h)| *h)
     }
@@ -429,7 +469,6 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }),
             WM_MOUSELEAVE => with(|s| s.hover = None),
             WM_LBUTTONDOWN => {
-                // Empty areas drag the window.
                 let mut empty = false;
                 with(|s| empty = s.at(x, y).is_none());
                 if empty {
@@ -451,7 +490,6 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 _ => {}
             }),
             WM_CLOSE => {
-                // Work in progress is not cut off halfway.
                 let mut busy = false;
                 with(|s| busy = s.page == Page::Working);
                 if !busy {
@@ -465,8 +503,6 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
     LRESULT(0)
 }
 
-/// Without a window, for WinGet and scripts. 0 success, 1 failure, 2 Kiosy Browser is open, 3 a newer version is
-/// installed.
 fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
     let done = match mode {
         Mode::Remove => work::uninstall(false, |_| ()),
@@ -476,7 +512,6 @@ fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
             if old.as_ref().is_some_and(|(_, v)| work::order(v) > work::order(env!("CARGO_PKG_VERSION"))) {
                 return 3;
             }
-            // As in the window: reinstalling does not create shortcuts that may have been deleted on purpose.
             work::install(old.is_none(), old.is_none(), 0, |_| ())
         }
     };
@@ -500,7 +535,6 @@ fn main() {
         return;
     }
     let target = has("--update").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    // The uninstaller and updates use the language chosen in Kiosy Browser.
     let lang = [target.as_ref().and_then(|t| Some(t.parent()?.join("data"))), Some(work::data())]
         .into_iter()
         .flatten()
@@ -533,30 +567,16 @@ fn main() {
         let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         let (tx, rx) = channel();
-        // The background is painted on another thread, starting with the first one shown.
-        let sky = tx.clone();
-        let first = if mode == Mode::Remove { 6 } else { 1 };
-        std::thread::spawn(move || {
-            let mut order: Vec<usize> = (0..LEVELS).collect();
-            order.sort_by_key(|i| i.abs_diff(first));
-            for i in order {
-                let px = scene::render(0, i as f32 / (LEVELS - 1) as f32, 3, w as usize, h as usize);
-                if sky.send(Note::Sky(i, px)).is_err() {
-                    return;
-                }
-            }
-        });
         let found = if mode == Mode::Install { work::installed() } else { None };
         let old = found.as_ref().map(|(_, v)| (v.clone(), work::order(v).cmp(&work::order(env!("CARGO_PKG_VERSION")))));
         let exe = found.map(|f| f.0);
-        // Reinstalling does not create new shortcuts that may have been deleted on purpose.
         let shortcuts = mode == Mode::Install && old.is_none();
         let f = |px: i32, weight: i32, icon: bool| Font::new(px * dpi / 96, weight, icon);
         S.set(Some(Setup {
             hwnd, dpi, mode, page: Page::Ready, target, lang,
             opts: [shortcuts; 2],
             born: Instant::now(), since: Instant::now(), goal: 0.0, shown: 0.0, end: None, exe, old, rx, tx,
-            sky: (0..LEVELS).map(|_| None).collect(), hits: vec![], hover: None, glow: 0.0,
+            hits: vec![], hover: None, glow: 0.0,
             big: f(32, 300, false), head: f(18, 400, false), bold: f(14, 400, false), ui: f(13, 400, false), icon: f(11, 400, true),
         }));
         if mode == Mode::Update {
