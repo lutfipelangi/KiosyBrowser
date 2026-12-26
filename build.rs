@@ -3,15 +3,15 @@ fn main() {
     println!("cargo:rerun-if-changed=google.json");
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("google.json");
     std::fs::write(out, std::fs::read("google.json").unwrap_or_default()).unwrap();
-    println!("cargo:rerun-if-changed=assets/madify.ico");
+    println!("cargo:rerun-if-changed=assets/Kiosy-Browser.ico");
     let mut res = winresource::WindowsResource::new();
-    res.set_icon("assets/madify.ico");
+    res.set_icon("assets/Kiosy-Browser.ico");
     // Complete PE metadata: antivirus programs misjudge a file with a clear identity (company name, copyright,
     // version) less often than one without.
     res.set("ProductName", "Kiosy Browser");
     res.set("FileDescription", "Kiosy Browser");
     res.set("CompanyName", "Kiosy");
-    res.set("LegalCopyright", "Copyright (C) 2026 Kiosy. Originally by Madriztra (MIT License).");
+    res.set("LegalCopyright", "Copyright (C) 2026 lutfipelangi. MIT License.");
     res.set("OriginalFilename", "KiosyBrowser.exe");
     // Application manifest: asInvoker (no admin prompt) plus the list of supported Windows versions. dpiAware is
     // not set here; DPI is still handled in code (main.rs) so that scaling behavior does not change.
