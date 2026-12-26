@@ -1,41 +1,4 @@
-# Kiosi Browser
 
-Browser ringan berbasis **Rust** dan **WebView2** untuk Windows, dirancang agar cepat, hemat memori, dan mudah digunakan.
-
-🌐 **Website Resmi:** [https://browser.kiosy.my.id](https://browser.kiosy.my.id)
-
-## Fitur Utama
-- **Ringan & Cepat** — Menggunakan engine WebView2 bawaan Windows sehingga ukuran aplikasi sangat kecil.
-- **Halaman Internal Bawaan** — Menggunakan skema URL `kiosy://`:
-  - `kiosy://home` — Tab baru
-  - `kiosy://history` — Riwayat
-  - `kiosy://bookmarks` — Bookmark
-  - `kiosy://settings` — Pengaturan
-  - `kiosy://memory` — Pemakaian memori
-  - `kiosy://downloads` — Unduhan
-  - `kiosy://extensions` — Ekstensi
-- **Mode Hemat Memori** — Tab yang tidak aktif dapat ditidurkan otomatis (*tab sleeping*).
-- **Dukungan Ekstensi & Sinkronisasi** — Mendukung ekstensi dan sinkronisasi data.
-
-## Unduh & Instalasi
-Unduh versi terbaru melalui [browser.kiosy.my.id](https://browser.kiosy.my.id) atau dari halaman **Releases** / **Actions** di repositori ini:
-- `KiosiBrowser-Setup.exe` — Installer standar untuk Windows
-- `KiosiBrowser-Portable.zip` — Versi portabel tanpa instalasi
-
-## Membangun dari Source Code
-Pastikan sudah menginstal **Rust** dan **Microsoft Edge WebView2 Runtime**.
-
-```powershell
-# Clone repositori
-git clone [https://github.com/lutfipelangi/KiosyBrowser.git](https://github.com/lutfipelangi/KiosyBrowser.git)
-cd KiosyBrowser
-
-# Build aplikasi
-cargo build --release
-
-
-
-----------------------
 <p align="center"><img src="assets/icon.png" width="112" alt="Madify icon"></p>
 
 <h1 align="center">Madify</h1>
