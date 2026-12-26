@@ -1,17 +1,17 @@
 fn main() {
-    println!("cargo:rerun-if-changed=../assets/madify.ico");
-    println!("cargo:rerun-if-changed=../dist/Madify.exe");
+    println!("cargo:rerun-if-changed=../assets/Kiosy Browser.ico");
+    println!("cargo:rerun-if-changed=../dist/KiosyBrowser.exe");
     let mut res = winresource::WindowsResource::new();
-    res.set_icon("../assets/madify.ico");
-    let app = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../dist/Madify.exe");
-    assert!(app.exists(), "dist/Madify.exe is missing: use build.ps1");
+    res.set_icon("../assets/Kiosy Browser.ico");
+    let app = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../dist/KiosyBrowser.exe");
+    assert!(app.exists(), "dist/KiosyBrowser.exe is missing: use build.ps1");
     res.append_rc_content(&format!("1 RCDATA \"{}\"", app.display().to_string().replace('\\', "/")));
-    res.set("ProductName", "Madify");
-    res.set("FileDescription", "Madify Setup");
-    res.set("CompanyName", "Madriztra");
+    res.set("ProductName", "Kiosy Browser");
+    res.set("FileDescription", "Kiosy Browser Setup");
+    res.set("CompanyName", "Kiosy");
     res.set("LegalCopyright", "Copyright (C) 2026 Madriztra. MIT License.");
-    res.set("OriginalFilename", "Madify-Setup.exe");
-    // Without this manifest Windows assumes that "setup" needs admin rights; Madify installs per user. The
+    res.set("OriginalFilename", "KiosyBrowser-Setup.exe");
+    // Without this manifest Windows assumes that "setup" needs admin rights; Kiosy Browser installs per user. The
     // supportedOS list also strengthens the file's identity, so that it is less easily misjudged.
     res.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
