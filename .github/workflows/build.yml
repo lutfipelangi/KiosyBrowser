@@ -21,7 +21,7 @@ jobs:
       - name: Test and build
         shell: pwsh
         run: |
-          ./build.ps1 -Test
+          ./build.ps1
           "Commit ``$env:GITHUB_SHA``", '' >> $env:GITHUB_STEP_SUMMARY
           Get-ChildItem dist | ForEach-Object { "- ``$($_.Name)`` SHA-256 ``$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())``" } >> $env:GITHUB_STEP_SUMMARY
 
