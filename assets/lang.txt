@@ -36,8 +36,8 @@ Nebula|Nebula|Nebulosa|星云|سديم|Tinh vân
 Gambar sendiri|Your own image|Tu propia imagen|自定义图片|صورتك الخاصة|Ảnh của riêng bạn
 Sudah hemat|Already lean|Ya optimizado|已是最省|خفيف بالفعل|Đã tối ưu
 Padam…|Dousing…|Apagando…|休眠中…|جارٍ الإخماد…|Đang cho ngủ…
-Tab Bara|Ember tab|Pestaña Brasa|余烬标签页|علامة الجمر|Tab tự hủy
-Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat|Ember tab  ·  burns out in {} min  ·  no history|Pestaña Brasa  ·  se apaga en {} min  ·  sin historial|余烬标签页  ·  {} 分钟后燃尽  ·  不留历史|علامة الجمر  ·  تحترق خلال {} دقيقة  ·  بلا سجل|Tab tự hủy  ·  tự đóng sau {} phút  ·  không lưu lịch sử
+Tab Kilat|Ember tab|Pestaña Brasa|余烬标签页|علامة الجمر|Tab tự hủy
+Tab Kilat  ·  hangus dalam {} menit  ·  tanpa riwayat|Ember tab  ·  burns out in {} min  ·  no history|Pestaña Brasa  ·  se apaga en {} min  ·  sin historial|余烬标签页  ·  {} 分钟后燃尽  ·  不留历史|علامة الجمر  ·  تحترق خلال {} دقيقة  ·  بلا سجل|Tab tự hủy  ·  tự đóng sau {} phút  ·  không lưu lịch sử
 Selamat pagi|Good morning|Buenos días|早上好|صباح الخير|Chào buổi sáng
 Selamat siang|Good afternoon|Buenas tardes|下午好|مساء الخير|Chào buổi trưa
 Selamat sore|Good afternoon|Buenas tardes|下午好|مساء الخير|Chào buổi chiều
@@ -59,9 +59,9 @@ Lava di wallpaper Kawah membesar saat memori naik, langitnya ikut jam|Lava grows
 10 menit|10 min|10 min|10 分钟|10 دقائق|10 phút
 30 menit|30 min|30 min|30 分钟|30 دقيقة|30 phút
 1 jam|1 hour|1 hora|1 小时|ساعة واحدة|1 giờ
-Tab Bara: waktu hangus|Ember tab: burn time|Pestaña Brasa: duración|余烬标签页：燃尽时间|علامة الجمر: وقت الاحتراق|Tab tự hủy: thời gian tự đóng
+Tab Kilat: waktu hangus|Ember tab: burn time|Pestaña Brasa: duración|余烬标签页：燃尽时间|علامة الجمر: وقت الاحتراق|Tab tự hủy: thời gian tự đóng
 Tab privat yang menutup dirinya sendiri|A private tab that closes itself|Una pestaña privada que se cierra sola|会自动关闭的私密标签页|علامة تبويب خاصة تغلق نفسها بنفسها|Tab riêng tư tự động đóng
-Buka Tab Bara|Open an Ember tab|Abrir una pestaña Brasa|打开余烬标签页|افتح علامة جمر|Mở tab tự hủy
+Buka Tab Kilat|Open an Ember tab|Abrir una pestaña Brasa|打开余烬标签页|افتح علامة جمر|Mở tab tự hủy
 Riwayat dan cookie-nya ikut hangus. Ctrl+Shift+E|History and cookies burn with it. Ctrl+Shift+E|El historial y las cookies se queman con ella. Ctrl+Shift+E|历史和 Cookie 一并销毁。Ctrl+Shift+E|يحترق معها السجل وملفات تعريف الارتباط. Ctrl+Shift+E|Lịch sử và cookie bị xóa theo. Ctrl+Shift+E
 Nyalakan|Light it|Encender|点燃|أشعلها|Bật lên
 Padamkan|Douse|Apagar|休眠|إخماد|Cho ngủ

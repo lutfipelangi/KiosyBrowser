@@ -1067,7 +1067,7 @@ impl App {
         let line = match burn {
             Some(end) => {
                 let left = end.saturating_duration_since(Instant::now()).as_secs();
-                trf("Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
+                trf("Tab Kilat  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
             }
             None => {
                 let hello = match t.wHour {
@@ -1148,7 +1148,7 @@ impl App {
         let by = top + h - s(52);
         let mut x = s(16);
         let count = engine::BLOCK_COUNT.get();
-        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
+        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Kilat").into(), Hit::Burn)];
         if count > 0 {
             chips.push(("\u{EA18}", trf("{} iklan dan pelacak diblokir", &[&count]), Hit::Shield));
         }
@@ -1266,11 +1266,11 @@ impl App {
                 y += rh;
                 let labels = ["5 menit", "10 menit", "30 menit", "1 jam"];
                 let l = self.probe(&c, right, &labels);
-                self.row_card(&c, row(y), "Tab Bara: waktu hangus", "Tab privat yang menutup dirinya sendiri", l, 0.0);
+                self.row_card(&c, row(y), "Tab Kilat: waktu hangus", "Tab privat yang menutup dirinya sendiri", l, 0.0);
                 let sel = BURNS.iter().position(|v| *v == self.set.burn_min).unwrap_or(1);
                 self.segments(&c, right, y + rh / 2, &labels, sel, BURN);
                 y += rh;
-                self.button_row(&c, row(y), "Buka Tab Bara", "Riwayat dan cookie-nya ikut hangus. Ctrl+Shift+E", "Nyalakan", 4, true);
+                self.button_row(&c, row(y), "Buka Tab Kilat", "Riwayat dan cookie-nya ikut hangus. Ctrl+Shift+E", "Nyalakan", 4, true);
                 y += rh;
                 self.button_row(&c, row(y), "Padamkan", "Tidurkan semua tab lain sekarang, tanpa menutupnya", "Padamkan", 5, true);
                 y += rh;
@@ -1369,7 +1369,7 @@ impl App {
             }
             5 => {
                 const KEYS: [(&str, &str); 16] = [
-                    ("Tab baru", "Ctrl+T"), ("Tab Bara", "Ctrl+Shift+E"), ("Tutup tab", "Ctrl+W"),
+                    ("Tab baru", "Ctrl+T"), ("Tab Kilat", "Ctrl+Shift+E"), ("Tutup tab", "Ctrl+W"),
                     ("Buka lagi tab tertutup", "Ctrl+Shift+T"), ("Pindah tab", "Ctrl+Tab"), ("Kotak alamat", "Ctrl+L"),
                     ("Bookmark halaman", "Ctrl+D"), ("Riwayat", "Ctrl+H"), ("Unduhan", "Ctrl+J"), ("Cari di halaman", "Ctrl+F"),
                     ("Jendela privat", "Ctrl+Shift+N"), ("Muat ulang", "F5"), ("Layar penuh", "F11"), ("Home page", "Alt+Home"),
@@ -2010,7 +2010,7 @@ impl App {
                     let v = vec![
                         Item { look: Look::Banner, ..item("", &info, "", None) },
                         tile("\u{E710}", "Tab baru", Cmd::NewTab),
-                        tile("\u{ECAD}", "Tab Bara", Cmd::Burn),
+                        tile("\u{ECAD}", "Tab Kilat", Cmd::Burn),
                         tile("\u{E727}", "Privat", Cmd::Private),
                         tile("\u{E740}", "Layar penuh", Cmd::Fullscreen),
                         step("\u{E738}", "", Cmd::ZoomOut),

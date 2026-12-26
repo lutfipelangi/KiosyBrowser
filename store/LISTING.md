@@ -47,7 +47,7 @@ Web pages are displayed by Microsoft WebView2. Chrome extensions and sync are no
 Madify adalah browser ringan dengan apinya sendiri. Aplikasinya di bawah 1 MB, dan gunung api di beranda menyala sesuai memori yang kamu pakai.
 
 - Kawah Hidup: gunung api di beranda yang mengikuti memori dan jam
-- Tab Bara: tab privat yang menutup sendiri beserta riwayat dan cookie-nya setelah 5 sampai 60 menit
+- Tab Kilat: tab privat yang menutup sendiri beserta riwayat dan cookie-nya setelah 5 sampai 60 menit
 - Meter Api: pemakaian memori langsung, dan satu klik untuk menidurkan tab lain
 - 12 tema, 6 wallpaper, mode gelap, dan mode terang yang lembut
 - Unduhan dengan kecepatan asli, sisa waktu, jeda, dan lanjutkan
