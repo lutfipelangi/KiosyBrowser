@@ -436,13 +436,20 @@ impl Canvas {
 
     /// The Kiosy Browser logo: loads the hummingbird logo from assets/logo.png.
     pub fn logo(&self, x: i32, y: i32, size: i32) {
-        use std::sync::OnceLock;
+        use std::cell::RefCell;
         static LOGO_BYTES: &[u8] = include_bytes!("../assets/logo.png");
-        static LOGO_IMG: OnceLock<Option<Image>> = OnceLock::new();
-        let img = LOGO_IMG.get_or_init(|| Image::from_bytes(LOGO_BYTES));
-        if let Some(img) = img {
-            self.image(img, &rect(x, y, size, size));
+        thread_local! {
+            static LOGO_IMG: RefCell<Option<Image>> = const { RefCell::new(None) };
         }
+        LOGO_IMG.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = Image::from_bytes(LOGO_BYTES);
+            }
+            if let Some(img) = slot.as_ref() {
+                self.image(img, &rect(x, y, size, size));
+            }
+        });
     }
 
     pub fn image(&self, img: &Image, r: &RECT) {
