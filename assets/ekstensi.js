@@ -1,4 +1,4 @@
-// Penyesuai Madify untuk ekstensi. Di WebView2 setiap tab adalah "jendela" tersendiri dan popup ekstensi
+// Penyesuai KiosyBrowser untuk ekstensi. Di WebView2 setiap tab adalah "jendela" tersendiri dan popup ekstensi
 // dihitung sebagai tab, jadi tanpa ini ekstensi mengira popup-nya sendiri adalah halaman yang sedang dibuka.
 (() => {
   if (self.location.protocol !== 'chrome-extension:') return;
@@ -99,7 +99,7 @@
   for (const n of ['get', 'getCurrent', 'getLastFocused', 'getAll', 'create']) raw['w' + n] = W?.[n]?.bind(W);
 
   const all = async () => (await raw.query({})).filter(t => !ours(t));
-  // Tab yang terakhir ditampilkan Madify adalah tab yang sedang dilihat pengguna.
+  // Tab yang terakhir ditampilkan KiosyBrowser adalah tab yang sedang dilihat pengguna.
   const newest = l => l.reduce((a, t) => (!a || (t.lastAccessed || 0) > (a.lastAccessed || 0) ? t : a), undefined);
   const active = async () => newest(await all());
   const norm = (t, a) => t && { ...t, windowId: a ? a.windowId : t.windowId, active: t.id === a?.id, highlighted: t.id === a?.id, selected: t.id === a?.id };

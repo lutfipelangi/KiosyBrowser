@@ -8,20 +8,20 @@
    - Package/Identity/Publisher -> `Publisher`
    - Package/Properties/PublisherDisplayName -> `PublisherDisplayName`
    - the reserved name -> `DisplayName`
-3. Run `.\build-msix.ps1` and upload `dist\Madify-<version>.msix`.
+3. Run `.\build-msix.ps1` and upload `dist\KiosyBrowser-<version>.msix`.
 
 ## Fields
 
 - Category: Utilities & tools
-- Privacy policy: https://getmadify.github.io/privacy.html
-- Website: https://getmadify.github.io
-- Support: https://github.com/madriztra/Madify/issues
+- Privacy policy: https://browser.kiosy.my.id/privacy.html
+- Website: https://browser.kiosy.my.id
+- Support: https://github.com/lutfipelangi/KiosyBrowser/issues
 - Price: Free
 - Screenshots: `store/screenshots`
 
 ## Reason for runFullTrust
 
-Madify is a native Win32 desktop browser written in Rust. It draws its own window, uses WebView2 to display web pages, and saves downloads where the user chooses.
+KiosyBrowser is a native Win32 desktop browser written in Rust. It draws its own window, uses WebView2 to display web pages, and saves downloads where the user chooses.
 
 ## Short description
 
@@ -29,7 +29,7 @@ A light, warm web browser for Windows, written in Rust.
 
 ## Description
 
-Madify is a light web browser with its own fire. The app is under 1 MB, and the volcano on your home page glows with the memory you use.
+KiosyBrowser is a light web browser with its own fire. The app is under 1 MB, and the volcano on your home page glows with the memory you use.
 
 - Living Crater: a home page volcano that follows memory use and the time of day
 - Ember tab: a private tab that closes itself, with its history and cookies, after 5 to 60 minutes
@@ -44,7 +44,7 @@ Web pages are displayed by Microsoft WebView2. Chrome extensions and sync are no
 
 ## Deskripsi (Indonesia)
 
-Madify adalah browser ringan dengan apinya sendiri. Aplikasinya di bawah 1 MB, dan gunung api di beranda menyala sesuai memori yang kamu pakai.
+KiosyBrowser adalah browser ringan dengan apinya sendiri. Aplikasinya di bawah 1 MB, dan gunung api di beranda menyala sesuai memori yang kamu pakai.
 
 - Kawah Hidup: gunung api di beranda yang mengikuti memori dan jam
 - Tab Kilat: tab privat yang menutup sendiri beserta riwayat dan cookie-nya setelah 5 sampai 60 menit

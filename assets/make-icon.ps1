@@ -1,4 +1,4 @@
-# Draws the Madify flame mark (no background tile, fully transparent) and writes icon.png (512)
+# Draws the KiosyBrowser flame mark (no background tile, fully transparent) and writes icon.png (512)
 # and madify.ico (all Windows sizes).
 Add-Type -AssemblyName System.Drawing
 $dir = $PSScriptRoot
