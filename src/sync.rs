@@ -198,13 +198,14 @@ impl App {
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
-        engine::ADBLOCK.set(set.adblock);
         engine::ASK.set(set.ask_dl);
         lang::set(set.lang);
+        keys::set(&set.keys);
         self.turn_around();
         engine::set_translate_cfg(&set.tr_lang, set.tr_quick);
         self.tog = ui::toggles(&set).map(|b| b as u8 as f32);
         self.set = set;
+        self.switch_blocker();
         self.sync_still();
         self.set_edit_font();
         self.apply_mode();

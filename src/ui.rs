@@ -6,6 +6,9 @@ use super::*;
 const PROFILE_NEW: u8 = 255;
 pub(super) const FOLDER_NEW: u8 = 254;
 const AWAKE_NEW: u8 = 252;
+/// Add one of the user's own search engines, or edit it when `search_for` is set.
+pub(super) const SEARCH_NEW: u8 = 250;
+const SEARCH_MAX: usize = 20;
 /// The most sites allowed on the list that is never put to sleep.
 pub(super) const AWAKE_MAX: usize = 100;
 pub(super) const FOLDER_NAME: u8 = 253;
@@ -42,20 +45,55 @@ pub const DNS: [(&str, &str, &str); 8] = [
     ("Alamat sendiri", "", ""),
 ];
 
-const SECTIONS: [(&str, &str, &str); 9] = [
-    ("Tampilan", "Wallpaper, warna, dan tema", "\u{E790}"),
-    ("Khas Kiosy Browser", "Fitur yang lahir di Kiosy Browser", "\u{ECAD}"),
-    ("Performa", "Memori dan tab yang tidur", "\u{EC4A}"),
-    ("Privasi", "Iklan, pelacak, dan jejak", "\u{EA18}"),
-    ("Umum", "Bahasa, pencarian, dan penyimpanan", "\u{E713}"),
-    ("Pintasan", "Semua tombol cepat", "\u{E765}"),
-    ("Akun", "Profil kamu di Kiosy Browser", "\u{E77B}"),
-    ("DNS", "Server alamat yang dipakai Kiosy Browser", "\u{E774}"),
-    ("Tentang", "Versi dan mesin", "\u{E946}"),
+/// Sections of the settings: name, description, icon, and the title of the group that starts there.
+const SECTIONS: [(&str, &str, &str, &str); 10] = [
+    ("Umum", "Bahasa, pencarian, dan browser default", "\u{E713}", "Sehari-hari"),
+    ("Tampilan", "Tema, wallpaper, dan bentuk jendela", "\u{E790}", ""),
+    ("Tab", "Susunan tab, tab yang tidur, dan Tab Bara", "\u{E737}", ""),
+    ("Unduhan", "Tempat berkas disimpan", "\u{E896}", ""),
+    ("Privasi", "Iklan, pelacak, dan jejak", "\u{EA18}", "Perlindungan"),
+    ("DNS", "Server alamat yang dipakai Madify", "\u{E774}", ""),
+    ("Performa", "Memori, cache, dan akselerasi", "\u{EC4A}", "Lainnya"),
+    ("Pintasan", "Semua tombol cepat", "\u{E765}", ""),
+    ("Akun dan data", "Profil, impor, dan ekspor", "\u{E77B}", ""),
+    ("Tentang", "Versi dan mesin", "\u{E946}", ""),
 ];
+const GENERAL: usize = 0;
+pub(super) const LOOK: usize = 1;
+const TABS: usize = 2;
+const LOADS_SEC: usize = 3;
+pub(super) const PRIVACY: usize = 4;
+pub(super) const DNS_SEC: usize = 5;
+const SPEED: usize = 6;
+const KEYS: usize = 7;
+const ACCOUNT: usize = 8;
+
+/// Where the next setting is drawn, and what is searched for.
+#[derive(Default)]
+struct Flow {
+    x: i32,
+    y: i32,
+    w: i32,
+    /// Nothing has been drawn yet.
+    first: bool,
+    /// Lowercase words that a setting must contain; empty when nothing is searched for.
+    words: Vec<String>,
+    /// Section and group being drawn. Both count as part of every setting in them.
+    place: String,
+    sub: String,
+    /// Title waiting for its first setting.
+    head: Option<String>,
+    /// More words that find the next setting.
+    also: &'static str,
+    found: usize,
+}
 
 // Setting keys carried by Hit::Set.
 const WALL: u8 = 0;
+const PLAIN: &str = "polos";
+/// Places in the wallpaper gallery after the built-in themes.
+const OWN_TILE: usize = scene::NAMES.len();
+const PLAIN_TILE: usize = OWN_TILE + 1;
 const ACCENT: u8 = 1;
 const MODE: u8 = 2;
 const SLEEP: u8 = 3;
@@ -97,9 +135,17 @@ pub(super) const LANG: u8 = 10;
 const DNSKEY: u8 = 11;
 /// Remove one site from the list that is never put to sleep.
 const UNWAKE: u8 = 12;
+/// Use, edit, or remove one of the user's own search engines.
+const OWN_USE: u8 = 14;
+const OWN_EDIT: u8 = 15;
+const OWN_DROP: u8 = 16;
+/// Change one keyboard shortcut; the number is its place in `keys::ACTS`.
+const KEY: u8 = 17;
 
 /// Size of the interface.
 const SCALE: u8 = 13;
+/// How the vertical tabs open.
+const SIDE: u8 = 18;
 
 const SCALES: [u32; 5] = [90, 100, 110, 125, 150];
 const SLEEPS: [u64; 4] = [15, 30, 60, 300];
@@ -112,17 +158,49 @@ enum Look {
     Row,
     /// The gradient ribbon at the top of the main menu.
     Banner,
-    /// Quick tiles; consecutive ones share a row.
-    Tile,
+    /// A row of the main menu, lower than the rows of other menus.
+    Slim,
+    /// Two of these share a row. The shortcut appears at the bottom of the menu while one is selected.
+    Half,
+    /// An entry that cannot be used right now.
+    Off,
     /// Zoom buttons; consecutive ones share a row and do not close the menu.
     Zoom,
+    /// The bottom line of the main menu: memory use first, then icons whose name takes its place when selected.
+    Foot,
+}
+
+/// Icon, shortcut, and Madify's own wording (or none) for an entry of the page's right-click menu.
+fn page_look(name: &str) -> (&'static str, &'static str, &'static str) {
+    match name {
+        "back" => ("\u{E72B}", "", ""),
+        "forward" => ("\u{E72A}", "", ""),
+        "reload" => ("\u{E72C}", "", ""),
+        "saveAs" => ("\u{E74E}", "", ""),
+        "print" => ("\u{E749}", "Ctrl+P", ""),
+        "copy" => ("\u{E8C8}", "Ctrl+C", ""),
+        "cut" => ("\u{E8C6}", "Ctrl+X", ""),
+        "paste" => ("\u{E77F}", "Ctrl+V", ""),
+        "pasteAndMatchStyle" => ("\u{E77F}", "Ctrl+Shift+V", ""),
+        "undo" => ("\u{E7A7}", "Ctrl+Z", ""),
+        "redo" => ("\u{E7A6}", "Ctrl+Y", ""),
+        "selectAll" => ("\u{E8B3}", "Ctrl+A", ""),
+        "copyLinkLocation" => ("\u{E71B}", "", "Salin alamat"),
+        "saveLinkAs" => ("\u{E896}", "", ""),
+        "saveImageAs" | "saveMediaAs" => ("\u{E74E}", "", ""),
+        "copyImage" | "copyVideoFrame" => ("\u{E8C8}", "", ""),
+        "copyImageLocation" => ("\u{E71B}", "", ""),
+        "inspectElement" => ("\u{E943}", "Ctrl+Shift+I", ""),
+        "emoji" => ("\u{E76E}", "Win+.", ""),
+        _ => ("", "", ""),
+    }
 }
 
 pub struct Item {
     look: Look,
     glyph: &'static str,
     text: String,
-    key: &'static str,
+    key: String,
     on: bool,
     ev: Option<Ev>,
 }
@@ -133,6 +211,9 @@ enum Kind {
     Ask(String, &'static str, Option<Ev>, bool),
     /// Dialog for adding a bookmark by hand, with two input boxes.
     AddMark { title: HWND, url: HWND },
+    /// Dialog that waits for a new shortcut: the place in `keys::ACTS`, the chord so far, and why the last one
+    /// was refused.
+    Keys { act: usize, chord: u32, note: String },
     /// Dialog for renaming a tab group, with one input box.
     Rename { edit: HWND, group: u8 },
 }
@@ -163,13 +244,13 @@ pub(super) fn inset(r: &RECT, d: i32) -> RECT {
     RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
 }
 
-pub(super) const TOGGLES: usize = 17;
+pub(super) const TOGGLES: usize = 19;
 
 /// Every switch in the settings, in the order of the numbers used by `toggle_row`.
 pub(super) fn toggles(s: &Settings) -> [bool; TOGGLES] {
     [
         s.adblock, s.bookmark_bar, s.restore, s.live_wall, s.updates, s.side_tabs, s.ram_cache, s.drive_sync, s.bar_home, s.side_slim, s.compact, s.mark_icons,
-        s.no_autoplay, s.ask_dl, !s.no_gpu, s.web_dark, s.plain_icons,
+        s.no_autoplay, s.ask_dl, !s.no_gpu, s.web_dark, s.plain_icons, !s.no_notes, !s.no_complete,
     ]
 }
 
@@ -262,7 +343,7 @@ impl App {
     /// Left edge of the address box.
     fn omni_x(&self) -> i32 {
         let left = [FORWARD, RELOAD, HOME].into_iter().filter(|i| self.tool(*i)).count() as i32;
-        self.s(55 + 37 * left)
+        self.s(55 + 37 * (left + self.set.side_tabs as i32))
     }
     /// Width of the toolbar's right end: menu, additional buttons, and memory meter.
     fn tail_w(&self, w: i32) -> i32 {
@@ -287,6 +368,14 @@ impl App {
     }
 
     /// Fire Meter: the color of its flame follows the memory use.
+    /// Color of the memory flame: green while there is room, red near the limit.
+    fn flame(&self) -> u32 {
+        let heat = self.heat();
+        let hot = if heat > 0.5 { lerp(0xffa63a, 0xff3b4e, heat * 2.0 - 1.0) } else { lerp(0x3cc98a, 0xffa63a, heat * 2.0) };
+        // Bright flames disappear on a light bar.
+        if self.dark { hot } else { lerp(hot, 0, 0.45) }
+    }
+
     fn paint_meter(&mut self, c: &Canvas, m: RECT) {
         let (k, dpi) = (self.col(), self.dpi);
         let s = move |v: i32| v * dpi / 96;
@@ -294,13 +383,8 @@ impl App {
         if g > 0.0 {
             c.round(&m, s(16), ((g * 255.0) as u32) << 24 | k.hover);
         }
-        let heat = self.heat();
-        let hot = lerp(0x3cc98a, 0xffa63a, heat * 2.0);
-        let hot = if heat > 0.5 { lerp(0xffa63a, 0xff3b4e, heat * 2.0 - 1.0) } else { hot };
         let d = rect(m.left + s(7), m.top + s(6), s(20), s(20));
-        // Bright flames disappear on a light bar.
-        let hot = if self.dark { hot } else { lerp(hot, 0, 0.45) };
-        c.text("\u{ECAD}", &d, &self.fonts.icon, hot, CENTER);
+        c.text("\u{ECAD}", &d, &self.fonts.icon, self.flame(), CENTER);
         let label = match &self.doused {
             Some((_, Some(mb), _)) if *mb > 0 => format!("−{mb} MB"),
             Some((_, Some(_), _)) => tr("Sudah hemat").into(),
@@ -390,24 +474,31 @@ impl App {
 
     /// Segmented choice. Returns its left edge.
     pub(super) fn segments(&mut self, c: &Canvas, right: i32, cy: i32, labels: &[&str], sel: usize, key: u8) -> i32 {
+        self.segments_from(c, right, cy, labels, sel, key, 0)
+    }
+
+    /// One line of a longer choice, `from` = the number of its first option.
+    #[allow(clippy::too_many_arguments)]
+    fn segments_from(&mut self, c: &Canvas, right: i32, cy: i32, labels: &[&str], sel: usize, key: u8, from: usize) -> i32 {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let ws: Vec<i32> = labels.iter().map(|l| c.text_width(tr(l), &self.fonts.semi) + s(26)).collect();
         let total: i32 = ws.iter().sum::<i32>() + s(8);
         let r = rect(right - total, cy - s(18), total, s(36));
-        c.round(&r, s(11), op(k.page));
+        c.round(&r, s(11), op(if self.flat.get() { lerp(k.page, k.field, 0.6) } else { k.page }));
         let mut x = r.left + s(4);
         for (i, l) in labels.iter().enumerate() {
-            let h = Hit::Set(key, i as u8);
+            let h = Hit::Set(key, (from + i) as u8);
             let p = rect(x, r.top + s(4), ws[i], s(28));
             let g = self.glow(h);
-            if i == sel {
+            let on = from + i == sel;
+            if on {
                 c.round(&p, s(8), op(k.hover));
             } else if g > 0.0 {
                 c.round(&p, s(8), ((g * 110.0) as u32) << 24 | k.hover);
             }
-            c.text(tr(l), &p, &self.fonts.semi, if i == sel { k.text } else { lerp(k.dim, k.text, g) }, CENTER);
+            c.text(tr(l), &p, &self.fonts.semi, if on { k.text } else { lerp(k.dim, k.text, g) }, CENTER);
             self.hits.push((p, h));
             x += ws[i];
         }
@@ -434,6 +525,19 @@ impl App {
         let k = self.col();
         let s = |v: i32| self.s(v);
         let (rad, w) = (s(16), r.right - r.left);
+        if self.flat.get() {
+            // In the settings: straight on the page, with a thin line between rows that touch.
+            if self.last_row.replace((r.bottom, 0)).0 == r.top {
+                c.fill(&rect(r.left + s(18), r.top, w - s(36), 1), k.hover);
+            }
+            if g > 0.0 {
+                c.round(&inset(&r, s(2)), s(12), ((g * 150.0) as u32) << 24 | k.field);
+            }
+            let (cy, l) = ((r.top + r.bottom) / 2, r.left + s(18));
+            c.text(tr(title), &RECT { left: l, top: cy - s(21), right: end - s(12), bottom: cy + s(1) }, &self.fonts.bold, k.text, LEFT);
+            c.text(tr(sub), &RECT { left: l, top: cy, right: end - s(12), bottom: cy + s(20) }, &self.fonts.small, k.dim, LEFT);
+            return;
+        }
         let color = lerp(k.field, k.hover, g * 0.35);
         c.round(&r, rad, op(k.hover));
         c.round(&inset(&r, 1), rad - 1, op(color));
@@ -488,7 +592,7 @@ impl App {
         match e {
             Entry::Mark(i) => {
                 let m = &self.marks[i];
-                self.badge(c, &m.url, &m.title, x, y, d, self.icons.get(host_of(&m.url)));
+                self.badge(c, &m.url, &m.title, x, y, d, self.logo(host_of(&m.url)).as_ref());
             }
             _ => {
                 let (ga, gb) = self.grad();
@@ -557,6 +661,7 @@ impl App {
                 }
                 _ => self.paint_list(buf),
             }
+            self.paint_bar(buf);
             self.content = real;
             if let Some(p) = &part {
                 self.hits.iter_mut().for_each(|(r, _)| (r.left, r.right) = (r.left + side, r.right + side));
@@ -578,6 +683,51 @@ impl App {
             // The page became shorter (a row was deleted, the window grew): paint again at a valid position.
             self.scroll = self.scroll_max;
             post(Ev::Anim);
+        }
+    }
+
+    /// Scroll bar of Madify's own pages, only when there is more than fits.
+    fn paint_bar(&mut self, buf: &Surface) {
+        let Some((_, top, size)) = self.bar() else { return };
+        let a = self.content;
+        let g = if self.pressed == Some(Hit::Bar) { 1.0 } else { self.glow(Hit::Bar) };
+        let w = self.s(6) + (self.s(4) as f32 * g) as i32;
+        let k = self.col();
+        let r = rect(a.right - self.s(4) - w, a.top + top, w, size);
+        Canvas::new(buf).round(&r, w / 2, op(lerp(lerp(k.page, k.dim, 0.45), k.dim, g)));
+        self.hits.push((RECT { left: a.right - self.s(16), ..a }, Hit::Bar));
+    }
+
+    /// Search box above the bookmarks. It stays in place while the list scrolls under it.
+    fn paint_seek(&mut self, c: &Canvas, from: usize) {
+        let k = self.col();
+        let b = self.seek_rect();
+        let a = self.content;
+        let end = b.bottom + self.s(8);
+        for (r, _) in &mut self.hits[from..] {
+            r.top = r.top.max(end);
+        }
+        c.fill(&RECT { bottom: end, ..a }, k.page);
+        self.paint_seek_box(c, b, "Cari bookmark");
+    }
+
+    pub(super) fn paint_seek_box(&mut self, c: &Canvas, b: RECT, hint: &str) {
+        let k = self.col();
+        let (ga, gb) = self.grad();
+        let typing = unsafe { GetFocus() } == self.seek_box;
+        if typing {
+            c.round2(&inset(&b, -self.s(2)), self.s(14), ga, gb);
+        } else {
+            c.round(&inset(&b, -1), self.s(13), op(lerp(k.hover, self.ac(), self.glow(Hit::Seek) * 0.6)));
+        }
+        c.round(&b, self.s(12), op(k.field));
+        c.text("\u{E721}", &rect(b.left + self.s(10), b.top, self.s(24), b.bottom - b.top), &self.fonts.icon, k.dim, CENTER);
+        if !typing && self.seek.is_empty() {
+            c.text(tr(hint), &rect(b.left + self.s(40), b.top, b.right - b.left - self.s(80), b.bottom - b.top), &self.fonts.bold, k.dim, LEFT);
+        }
+        self.hits.push((b, Hit::Seek));
+        if !self.seek.is_empty() {
+            self.button(c, rect(b.right - self.s(35), b.top + self.s(5), self.s(28), self.s(28)), "\u{E8BB}", Hit::SeekClear, true, Some(k.dim));
         }
     }
 
@@ -605,8 +755,8 @@ impl App {
             let b = rect(close.left - s(8) - bw, r.top + s(9), bw, s(36));
             self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.fetching);
             let l = r.left + s(62);
-            c.text(&trf("Kiosy Browser {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
-            let sub = tr("Kiosy Browser dibuka ulang setelah diperbarui, tab kamu tetap ada");
+            c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
+            let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 
@@ -672,9 +822,16 @@ impl App {
         let url = t.url.clone();
         // With vertical tabs the toolbar takes the topmost row, to the left of the window buttons.
         let (full_w, w, y) = (w, self.bar_w(w), self.tool_y());
-        self.button(&c, rect(s(10), y, s(34), s(34)), "\u{E72B}", Hit::Back, back, None);
+        let mut x = s(10);
+        if self.set.side_tabs {
+            // Opens and closes the vertical tabs; colored while they are open.
+            let glyph = if lang::rtl() { "\u{E90D}" } else { "\u{E90C}" };
+            self.button(&c, rect(x, y, s(34), s(34)), glyph, Hit::Side, true, (!self.set.side_shut).then_some(ac));
+            x += s(37);
+        }
+        self.button(&c, rect(x, y, s(34), s(34)), "\u{E72B}", Hit::Back, back, None);
         let g = if loading && page == Page::Web { "\u{E711}" } else { "\u{E72C}" };
-        let mut x = s(47);
+        x += s(37);
         for (i, g, hit, on) in [(FORWARD, "\u{E72A}", Hit::Forward, fwd), (RELOAD, g, Hit::Reload, true), (HOME, "\u{E80F}", Hit::Home, true)] {
             if self.tool(i) {
                 self.button(&c, rect(x, y, s(34), s(34)), g, hit, on, None);
@@ -771,7 +928,12 @@ impl App {
         if self.bar_on() {
             let mut x = s(10);
             let all = entries(&self.marks, "");
-            let mut left: i32 = all.iter().map(|e| self.mark_w(&c, e)).sum();
+            // Do they all fit? Measuring stops at the first one that does not: there may be thousands.
+            let mut end = x;
+            let more = all.iter().any(|e| {
+                end += self.mark_w(&c, e);
+                end - s(4) > w - s(8)
+            });
             for (n, e) in all.into_iter().enumerate() {
                 let (name, hit) = match e {
                     Entry::Folder(i, _) => (&self.marks[i].folder, Hit::Folder(i)),
@@ -780,12 +942,11 @@ impl App {
                 };
                 let bw = self.mark_w(&c, &e) - s(4);
                 // Leave room for the arrow when the rest does not fit.
-                if x + bw > w - s(8) || x + left - s(4) > w - s(8) && x + bw > w - s(46) {
+                if x + bw > w - s(8) || more && x + bw > w - s(46) {
                     let r = rect(w - s(40), self.base_h(), s(32), s(27));
                     self.button(&c, r, "\u{E76C}", Hit::MoreMarks(n), true, None);
                     break;
                 }
-                left -= bw + s(4);
                 let r = rect(x, self.base_h(), bw, s(27));
                 let g = self.glow(hit);
                 if g > 0.0 {
@@ -947,6 +1108,11 @@ impl App {
         let s = move |v: i32| v * dpi / 96;
         let base = if self.private { lerp(k.bar, 0x4a2a86, 0.45) } else { k.bar };
         c.fill(&rect(0, 0, buf.w, buf.h), base);
+        if buf.w < s(40) {
+            // Closed until the cursor touches it: only a strip with a small grip.
+            c.round(&rect((buf.w - s(3)) / 2, buf.h / 2 - s(22), s(3), s(44)), s(1), op(lerp(k.hover, k.dim, 0.5)));
+            return;
+        }
         let (w, step, top) = (buf.w - s(16), s(37), s(46));
         enum Slot { Head(u8), Tab(usize) }
         let mut slots: Vec<Slot> = Vec::new();
@@ -999,6 +1165,11 @@ impl App {
 
     // ---- start page ----
 
+    /// The start page without a wallpaper: one flat color that follows the theme.
+    fn plain_wall(&self) -> bool {
+        self.set.wallpaper == PLAIN
+    }
+
     /// Wallpaper key; the Living Crater changes with the memory use and the time of day.
     fn wall_key(&self) -> String {
         if self.set.wallpaper == "tema:0" && self.set.live_wall {
@@ -1045,9 +1216,15 @@ impl App {
     fn paint_home(&mut self, buf: &Surface) {
         let (w, h) = (self.content.right.max(1), (self.content.bottom - self.content.top).max(1));
         let top = self.content.top;
-        self.prepare_wall(buf.dc, w, h);
+        let (plain, k) = (self.plain_wall(), self.col());
+        if plain {
+            self.wall = None;
+        } else {
+            self.prepare_wall(buf.dc, w, h);
+        }
         let c = Canvas::new(&buf);
         match &self.wall {
+            _ if plain => c.fill(&self.content, k.page),
             Some((_, sf)) if sf.w == w && sf.h == h => sf.copy_to(buf.dc, 0, top),
             Some((_, sf)) => sf.stretch_to(buf.dc, 0, top, w, h),
             None => c.fill(&self.content, 0x120a1c),
@@ -1055,11 +1232,14 @@ impl App {
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let (ga, gb) = self.grad();
-        // Text with a shadow, readable on any wallpaper.
+        let ink = if plain { k.text } else { 0xffffff };
+        // Text with a shadow, readable on any wallpaper. A flat background needs no shadow.
         let shadow = |t: &str, r: RECT, f: &Font| {
             let d = s(1);
-            c.text(t, &RECT { top: r.top + d, bottom: r.bottom + d, ..r }, f, 0x140a18, CENTER);
-            c.text(t, &r, f, 0xffffff, CENTER);
+            if !plain {
+                c.text(t, &RECT { top: r.top + d, bottom: r.bottom + d, ..r }, f, 0x140a18, CENTER);
+            }
+            c.text(t, &r, f, ink, CENTER);
         };
         let t = unsafe { GetLocalTime() };
         let y = top + (h / 2 - s(232)).max(s(4));
@@ -1067,7 +1247,7 @@ impl App {
         let line = match burn {
             Some(end) => {
                 let left = end.saturating_duration_since(Instant::now()).as_secs();
-                trf("Tab Kilat  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
+                trf("Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
             }
             None => {
                 let hello = match t.wHour {
@@ -1089,8 +1269,10 @@ impl App {
                 let half = c.text_width(&time, &self.fonts.clock) / 2;
                 let r = rect(w / 2 + half + s(8), y + s(62), s(60), s(32));
                 let (am, f) = (if t.wHour < 12 { "AM" } else { "PM" }, &self.fonts.title);
-                c.text(am, &RECT { top: r.top + s(1), bottom: r.bottom + s(1), ..r }, f, 0x140a18, LEFT);
-                c.text(am, &r, f, 0xffffff, LEFT);
+                if !plain {
+                    c.text(am, &RECT { top: r.top + s(1), bottom: r.bottom + s(1), ..r }, f, 0x140a18, LEFT);
+                }
+                c.text(am, &r, f, ink, LEFT);
             }
         }
         // The time left in an Ember tab is always visible.
@@ -1105,11 +1287,11 @@ impl App {
         c.round2(&inset(&b, -s(6)), s(34), al(0.0, 70.0) | ga & 0xffffff, al(0.0, 70.0) | gb & 0xffffff);
         let line = (dpi * 3 / 192).max(1);
         c.round2(&inset(&b, -line), s(28) + line, op(ga), op(gb));
-        c.round(&b, s(28), 0xff241c2a);
+        c.round(&b, s(28), if plain { op(k.field) } else { 0xff241c2a });
         c.logo(b.left + s(17), b.top + s(14), s(27));
-        c.text(tr("Cari di web atau ketik alamat"), &rect(b.left + s(58), b.top, bw - s(120), s(56)), &self.fonts.bold, lerp(0xb9b1c8, 0xffffff, v), LEFT);
+        c.text(tr("Cari di web atau ketik alamat"), &rect(b.left + s(58), b.top, bw - s(120), s(56)), &self.fonts.bold, lerp(if plain { k.dim } else { 0xb9b1c8 }, ink, v), LEFT);
         let go = rect(b.right - s(48), b.top + s(8), s(40), s(40));
-        c.text("\u{E721}", &go, &self.fonts.icon, 0xffffff, CENTER);
+        c.text("\u{E721}", &go, &self.fonts.icon, ink, CENTER);
         self.hits.push((b, Hit::Omni));
 
         let tiles = entries(&self.marks, "");
@@ -1135,7 +1317,7 @@ impl App {
                 let a = ((v * 255.0) as u32) << 24;
                 c.round2(&inset(&tile, -s(2)), s(18), a | ga & 0xffffff, a | gb & 0xffffff);
             }
-            c.round(&tile, s(16), 0xff2a2130);
+            c.round(&tile, s(16), if plain { op(k.field) } else { 0xff2a2130 });
             self.mark_badge(&c, tiles[i], tile.left + s(17), tile.top + s(17), s(30));
             shadow(name, rect(x + s(4), r.top + s(74), s(100), s(22)), &self.fonts.small);
             self.hits.push((r, hit));
@@ -1148,7 +1330,7 @@ impl App {
         let by = top + h - s(52);
         let mut x = s(16);
         let count = engine::BLOCK_COUNT.get();
-        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Kilat").into(), Hit::Burn)];
+        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
         if count > 0 {
             chips.push(("\u{EA18}", trf("{} iklan dan pelacak diblokir", &[&count]), Hit::Shield));
         }
@@ -1165,15 +1347,427 @@ impl App {
                 let a = ((v * 255.0) as u32) << 24;
                 c.round2(&inset(&r, -s(2)), s(14), a | ga & 0xffffff, a | gb & 0xffffff);
             }
-            c.round(&r, s(12), 0xe61a141e);
-            c.text(g, &rect(r.left + s(14), r.top, s(20), s(38)), &self.fonts.icon, gb & 0xffffff, CENTER);
-            c.text(&text, &rect(r.left + s(40), r.top, tw + s(6), s(38)), &self.fonts.semi, 0xffffff, LEFT);
+            c.round(&r, s(12), if plain { op(k.field) } else { 0xe61a141e });
+            c.text(g, &rect(r.left + s(14), r.top, s(20), s(38)), &self.fonts.icon, if plain { self.ac() } else { gb & 0xffffff }, CENTER);
+            c.text(&text, &rect(r.left + s(40), r.top, tw + s(6), s(38)), &self.fonts.semi, ink, LEFT);
             self.hits.push((r, hit));
             x += cw + s(10);
         }
     }
 
     // ---- settings ----
+
+    // ---- settings ----
+
+    /// True when the texts of a setting contain every word searched for, or when nothing is searched for.
+    fn want(&self, f: &mut Flow, texts: &[&str]) -> bool {
+        let also = std::mem::take(&mut f.also);
+        if f.words.is_empty() {
+            return true;
+        }
+        let mut all = format!("{} {} {also}", f.place, f.sub);
+        for t in texts {
+            all.push(' ');
+            all.push_str(tr(t));
+        }
+        let all = all.to_lowercase();
+        let ok = f.words.iter().all(|w| all.contains(w.as_str()));
+        f.found += ok as usize;
+        ok
+    }
+
+    /// Starts a group of settings. The title is drawn together with the first setting in the group.
+    fn group(&self, f: &mut Flow, title: &str) {
+        f.sub = tr(title).into();
+        if f.words.is_empty() {
+            f.head = Some(f.sub.clone());
+        }
+    }
+
+    /// Room for the next setting, as wide as the column plus a margin on both sides for the hover color.
+    fn next(&self, c: &Canvas, f: &mut Flow, h: i32) -> RECT {
+        let s = |v: i32| self.s(v);
+        if let Some(t) = f.head.take() {
+            f.y += if f.first { 0 } else { s(24) };
+            c.text(&t, &rect(f.x, f.y, f.w, s(30)), &self.fonts.title, self.col().text, LEFT);
+            f.y += s(36);
+            self.last_row.set((i32::MIN, 0));
+        }
+        f.first = false;
+        let r = rect(f.x - s(18), f.y, f.w + s(36), h);
+        f.y += h;
+        r
+    }
+
+    fn set_toggle(&mut self, c: &Canvas, f: &mut Flow, title: &str, sub: &str, i: usize) {
+        if self.want(f, &[title, sub]) {
+            let r = self.next(c, f, self.s(60));
+            self.toggle_row(c, r, title, sub, i);
+        }
+    }
+
+    fn set_button(&mut self, c: &Canvas, f: &mut Flow, title: &str, sub: &str, label: &str, id: u8, main: bool) {
+        if self.want(f, &[title, sub, label]) {
+            let r = self.next(c, f, self.s(60));
+            self.button_row(c, r, title, sub, label, id, main);
+        }
+    }
+
+    fn set_note(&mut self, c: &Canvas, f: &mut Flow, title: &str, sub: &str) {
+        if self.want(f, &[title, sub]) {
+            let r = self.next(c, f, self.s(60));
+            self.row_card(c, r, title, sub, r.right - self.s(18), 0.0);
+        }
+    }
+
+    /// A choice next to its title, or below it when there is no room for both.
+    #[allow(clippy::too_many_arguments)]
+    fn set_pick(&mut self, c: &Canvas, f: &mut Flow, title: &str, sub: &str, labels: &[&str], sel: usize, key: u8) {
+        let mut texts = vec![title, sub];
+        texts.extend(labels);
+        if !self.want(f, &texts) {
+            return;
+        }
+        let s = |v: i32| self.s(v);
+        let (row, line, need) = (s(60), s(40), s(240).max(c.text_width(tr(title), &self.fonts.bold).max(c.text_width(tr(sub), &self.fonts.small)) + s(16)));
+        if self.probe(c, f.x + f.w, labels) - f.x >= need {
+            let r = self.next(c, f, row);
+            return self.pick_row(c, r, title, sub, labels, sel, key);
+        }
+        // As many choices per line as fit.
+        let mut lines: Vec<(usize, usize)> = vec![(0, 0)];
+        for i in 0..labels.len() {
+            let (from, to) = *lines.last().unwrap();
+            if to > from && f.x + f.w - self.probe(c, f.x + f.w, &labels[from..=i]) > f.w {
+                lines.push((i, i + 1));
+            } else {
+                lines.last_mut().unwrap().1 = i + 1;
+            }
+        }
+        let r = self.next(c, f, row + lines.len() as i32 * line + self.s(6));
+        self.row_card(c, RECT { bottom: r.top + row, ..r }, title, sub, f.x + f.w, 0.0);
+        self.last_row.set((r.bottom, 0));
+        for (n, (from, to)) in lines.into_iter().enumerate() {
+            let part = &labels[from..to];
+            let right = f.x + f.x + f.w - self.probe(c, f.x + f.w, part);
+            let cy = r.top + row + n as i32 * line + line / 2 - self.s(4);
+            self.segments_from(c, right, cy, part, sel, key, from);
+        }
+    }
+
+    /// Theme choices as strips in their own gradient.
+    fn set_themes(&mut self, c: &Canvas, f: &mut Flow) {
+        if !self.want(f, &THEMES.map(|t| t.0)) {
+            return;
+        }
+        let k = self.col();
+        let dpi = self.dpi;
+        let s = move |v: i32| v * dpi / 96;
+        let n = THEMES.len() as i32;
+        let cols = if f.w >= s(560) { 6 } else if f.w >= s(380) { 4 } else { 3 };
+        let tw = (f.w - (cols - 1) * s(14)) / cols;
+        let step = s(72);
+        let top = self.next(c, f, (n + cols - 1) / cols * step).top + s(4);
+        for (i, t) in THEMES.iter().enumerate() {
+            let r = rect(f.x + i as i32 % cols * (tw + s(14)), top + i as i32 / cols * step, tw, s(34));
+            let hit = Hit::Set(ACCENT, i as u8);
+            let (on, g, a, b) = (self.set.accent == i, self.glow(hit), op(t.1), op(t.2));
+            if on {
+                c.ring(&inset(&r, -s(4)), s(12), s(2), a, b);
+            } else if g > 0.0 {
+                c.ring(&inset(&r, -s(3)), s(11), s(2), ((g * 160.0) as u32) << 24 | t.1, ((g * 160.0) as u32) << 24 | t.2);
+            }
+            c.round2(&r, s(8), a, b);
+            c.text(tr(t.0), &rect(r.left, r.bottom + s(6), tw, s(20)), &self.fonts.semi, if on { k.text } else { lerp(k.dim, k.text, g) }, CENTER);
+            self.hits.push((RECT { bottom: r.bottom + s(28), ..r }, hit));
+        }
+    }
+
+    /// Wallpapers: three of them, or all when asked for. The one in use is always among them.
+    fn set_walls(&mut self, c: &Canvas, buf: &Surface, f: &mut Flow) {
+        let mut texts = scene::NAMES.to_vec();
+        texts.extend(["Wallpaper home page", "Gambar sendiri", "Polos"]);
+        if !self.want(f, &texts) {
+            return;
+        }
+        let k = self.col();
+        let dpi = self.dpi;
+        let s = move |v: i32| v * dpi / 96;
+        let (more, pick) = (if self.walls_all { "Tampilkan sedikit" } else { "Lihat semua" }, "Pilih gambar");
+        let bw = [more, pick].map(|t| c.text_width(tr(t), &self.fonts.semi) + s(40));
+        let beside = f.w >= s(520) + bw[0].max(bw[1]);
+        let room = if beside { f.w - bw[0].max(bw[1]) - s(32) } else { f.w };
+        // All of them fill the whole width.
+        let cols = if self.walls_all { ((f.w + s(14)) / s(194)).max(2) } else { 3 };
+        let tw = if self.walls_all { (f.w - (cols - 1) * s(14)) / cols } else { ((room - s(28)) / 3).min(s(210)) };
+        let (th, step) = (tw * 9 / 16, tw * 9 / 16 + s(38));
+        let used = if self.set.wallpaper.starts_with("file:") {
+            OWN_TILE
+        } else if self.plain_wall() {
+            PLAIN_TILE
+        } else {
+            (0..OWN_TILE).find(|i| self.set.wallpaper == format!("tema:{i}")).unwrap_or(0)
+        };
+        let tiles: Vec<usize> = if self.walls_all { (0..=PLAIN_TILE).collect() } else { vec![0, 1, used.max(2)] };
+        let side = beside && !self.walls_all;
+        let h = (tiles.len() as i32 + cols - 1) / cols * step;
+        let top = self.next(c, f, h + if side { 0 } else { s(48) }).top + s(4);
+        self.make_thumbs(buf.dc, tw, th);
+        let own = self.set.wallpaper.strip_prefix("file:").map(str::to_string);
+        if own.is_some() && self.own_thumb.as_ref().is_none_or(|(n, t)| Some(n) != own.as_ref() || t.w != tw) {
+            let sf = Surface::new(buf.dc, tw, th);
+            let name = own.unwrap_or_default();
+            if let Some(i) = Image::from_file(&self.dir.join(&name)) {
+                Canvas::hq(sf.dc).cover(&i, tw, th);
+            }
+            self.own_thumb = Some((name, sf));
+        }
+        for (n, i) in tiles.into_iter().enumerate() {
+            let n = n as i32;
+            self.wall_tile(c, buf, rect(f.x + n % cols * (tw + s(14)), top + n / cols * step, tw, th), i, k.page);
+        }
+        let (a, b) = if side {
+            let x = f.x + 3 * (tw + s(14)) + s(4);
+            (rect(x, top + th / 2 - s(41), bw[0], s(36)), rect(x, top + th / 2 + s(5), bw[1], s(36)))
+        } else {
+            (rect(f.x, top + h, bw[0], s(36)), rect(f.x + bw[0] + s(10), top + h, bw[1], s(36)))
+        };
+        self.pill(c, a, "", more, Hit::Set(BUTTON, 18), false);
+        self.pill(c, b, "", pick, Hit::Set(BUTTON, 19), false);
+    }
+
+    /// Every setting of one section.
+    fn paint_section(&mut self, c: &Canvas, buf: &Surface, f: &mut Flow, sec: usize) {
+        let k = self.col();
+        let dpi = self.dpi;
+        let s = move |v: i32| v * dpi / 96;
+        let area = self.content;
+        let (ga, ac) = (self.grad().0, self.ac());
+        let right = f.x + f.w;
+        match sec {
+            GENERAL => {
+                self.set_pick(c, f, "Bahasa", "Bahasa halaman web ikut berubah setelah Madify dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
+                if crate::store::package().is_none() {
+                    if self.is_default {
+                        self.set_note(c, f, "Browser default", "Tautan dari aplikasi lain dibuka di Madify");
+                    } else {
+                        self.set_button(c, f, "Browser default", "Buka pengaturan Windows, lalu pilih Madify", "Jadikan default", 8, false);
+                    }
+                }
+                self.group(f, "Pencarian");
+                self.set_pick(c, f, "Mesin pencari", "Dipakai saat ketikan bukan alamat", &ENGINES.map(|e| e.0), self.engine_shown(), ENGINE);
+                self.set_button(c, f, "Mesin pencari sendiri", "Misalnya SearXNG atau Kagi, lewat alamat pencariannya", "Tambah", 16, false);
+                for (i, u) in self.set.searches.clone().iter().enumerate() {
+                    if !self.want(f, &[u, "Mesin pencari sendiri"]) {
+                        continue;
+                    }
+                    let r = self.next(c, f, s(64));
+                    let r = RECT { left: f.x, right, top: r.top, bottom: r.bottom - s(8) };
+                    if r.bottom > area.top && r.top < area.bottom {
+                        let (h, on) = (Hit::Set(OWN_USE, i as u8), self.set.own_search() == Some(i));
+                        let end = right - s(94);
+                        self.card(c, &r, self.glow(h));
+                        self.hits.push((r, h));
+                        if on {
+                            c.text("\u{E73E}", &rect(r.left + s(12), r.top, s(28), s(56)), &self.fonts.icon, ac, CENTER);
+                        }
+                        c.text(host_of(u).trim_start_matches("www."), &rect(r.left + s(46), r.top + s(7), end - r.left - s(46), s(22)), &self.fonts.bold, k.text, LEFT);
+                        c.text(u, &rect(r.left + s(46), r.top + s(28), end - r.left - s(46), s(20)), &self.fonts.small, k.dim, LEFT);
+                        self.button(c, rect(right - s(84), r.top + s(11), s(34), s(34)), "\u{E70F}", Hit::Set(OWN_EDIT, i as u8), true, Some(k.dim));
+                        self.button(c, rect(right - s(46), r.top + s(11), s(34), s(34)), "\u{E74D}", Hit::Set(OWN_DROP, i as u8), true, Some(k.dim));
+                    }
+                }
+                self.set_toggle(c, f, "Lengkapi alamat saat mengetik", "Dari bookmark dan situs yang pernah kamu buka, lalu tekan Enter", 18);
+            }
+            LOOK => {
+                self.group(f, "Tema");
+                self.set_themes(c, f);
+                self.group(f, "Wallpaper");
+                self.set_walls(c, buf, f);
+                self.set_toggle(c, f, "Kawah Hidup", "Lava di wallpaper Kawah membesar saat memori naik, langitnya ikut jam", 3);
+                self.group(f, "Jendela");
+                self.set_pick(c, f, "Mode warna", "Otomatis mengikuti Windows. AMOLED memakai hitam pekat", &["Otomatis", "Gelap", "Terang", "AMOLED"], self.set.mode.min(3) as usize, MODE);
+                let sel = SCALES.iter().position(|v| *v == self.set.scale).unwrap_or(1);
+                self.set_pick(c, f, "Ukuran tampilan", "Tab, toolbar, dan menu. Halaman web tidak ikut", &["90%", "100%", "110%", "125%", "150%"], sel, SCALE);
+                self.set_toggle(c, f, "Tampilan ringkas", "Bar tab dan toolbar lebih pendek, halaman lebih luas", 10);
+                self.set_toggle(c, f, "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Madify memakai warna gelap", 15);
+                self.set_button(c, f, "Tombol toolbar", "Pilih tombol yang tampil, atau klik kanan di toolbar", "Atur", 11, false);
+                self.set_button(c, f, "Halaman awal", "Pilih yang tampil: jam, sapaan, bookmark, dan tombol", "Atur", 12, false);
+                self.set_toggle(c, f, "Bar bookmark", "Deretan bookmark di bawah kotak alamat", 1);
+                if self.set.bookmark_bar {
+                    self.set_toggle(c, f, "Bar bookmark hanya di tab baru", "Disembunyikan saat membuka situs", 8);
+                    self.set_toggle(c, f, "Bar bookmark hanya ikon", "Logo situs tanpa nama, jadi muat lebih banyak", 11);
+                }
+            }
+            TABS => {
+                self.set_toggle(c, f, "Tab vertikal", &trf("Tab berjajar ke bawah di sisi kiri. {}", &[&keys::text(Cmd::SideTabs)]), 5);
+                if self.set.side_tabs {
+                    let sel = if self.set.side_shut { 0 } else if self.set.side_slim { 2 } else { 1 };
+                    self.set_pick(c, f, "Panel tab vertikal", "Arahkan kursor ke tepi kiri jendela untuk membukanya", &["Buka saat disentuh", "Selalu terbuka", "Hanya ikon"], sel, SIDE);
+                }
+                self.set_toggle(c, f, "Pulihkan tab saat Madify dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
+                self.group(f, "Tab yang tidur");
+                let sel = SLEEPS.iter().position(|v| *v == self.set.sleep_secs).unwrap_or(1);
+                self.set_pick(c, f, "Tidurkan tab", "Kecuali yang bersuara atau mengunduh", &["15 dtk", "30 dtk", "1 mnt", "5 mnt"], sel, SLEEP);
+                let sel = DISCARDS.iter().position(|v| *v == self.set.discard_min).unwrap_or(0);
+                self.set_pick(c, f, "Lepas dari memori", "Paling hemat, tapi isian formulir hilang", &["Tidak", "5 mnt", "15 mnt", "30 mnt"], sel, DISCARD);
+                self.set_button(c, f, "Situs yang tidak ditidurkan", "Tetap jalan di belakang, misalnya musik atau obrolan", "Tambah", 13, false);
+                for (i, d) in self.set.awake.clone().iter().enumerate() {
+                    if !self.want(f, &[d, "Situs yang tidak ditidurkan"]) {
+                        continue;
+                    }
+                    let r = self.next(c, f, s(52));
+                    let r = RECT { left: f.x, right, top: r.top, bottom: r.bottom - s(8) };
+                    if r.bottom > area.top && r.top < area.bottom {
+                        self.card(c, &r, 0.0);
+                        c.text(d, &RECT { left: r.left + s(18), right: right - s(56), ..r }, &self.fonts.ui, k.text, LEFT);
+                        self.button(c, rect(right - s(46), r.top + s(5), s(34), s(34)), "\u{E74D}", Hit::Set(UNWAKE, i as u8), true, Some(k.dim));
+                    }
+                }
+                self.set_button(c, f, "Padamkan", "Tidurkan semua tab lain sekarang, tanpa menutupnya", "Padamkan", 5, false);
+                self.group(f, "Tab Bara");
+                let sel = BURNS.iter().position(|v| *v == self.set.burn_min).unwrap_or(1);
+                self.set_pick(c, f, "Tab Bara: waktu hangus", "Tab privat yang menutup dirinya sendiri", &["5 menit", "10 menit", "30 menit", "1 jam"], sel, BURN);
+                self.set_button(c, f, "Buka Tab Bara", &trf("Riwayat dan cookie-nya ikut hangus. {}", &[&keys::text(Cmd::Burn)]), "Nyalakan", 4, false);
+            }
+            LOADS_SEC => {
+                let to = if self.set.downloads.is_empty() { crate::media::default_dir().display().to_string() } else { self.set.downloads.clone() };
+                self.set_button(c, f, "Folder unduhan", &to, "Ganti", 14, false);
+                self.set_toggle(c, f, "Tanya lokasi setiap mengunduh", "Pilih folder dan nama berkas sebelum unduhan dimulai", 13);
+            }
+            PRIVACY => {
+                let n = engine::BLOCK_COUNT.get();
+                self.set_toggle(c, f, "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Madify dibuka", &[&n]), 0);
+                self.set_toggle(c, f, "Tahan video otomatis", "Video dan suara menunggu sampai kamu mengeklik halamannya", 12);
+                self.set_toggle(c, f, "Notifikasi Windows", "Pesan dari situs yang kamu izinkan, unduhan selesai, dan versi baru", 17);
+                self.set_button(c, f, "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
+                self.set_button(c, f, "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Madify", "Hapus data", 1, false);
+            }
+            DNS_SEC => {
+                if self.want(f, &DNS.map(|d| d.0)) {
+                    let top = self.next(c, f, 0).top;
+                    f.y = self.paint_dns(c, f.x, top, f.w);
+                }
+            }
+            SPEED => {
+                if self.want(f, &["Pemakaian memori", "Rincian"]) {
+                    let y = self.next(c, f, s(124)).top;
+                    let total = self.mem_total();
+                    let ring = rect(f.x, y + s(4), s(92), s(92));
+                    c.arc(&ring, s(9), op(k.hover), 0.0, 360.0);
+                    c.arc(&ring, s(9), ga, -90.0, (360.0 * self.heat()).max(4.0));
+                    c.text(&format!("{:.0}%", self.heat() * 100.0), &ring, &self.fonts.bold, k.text, CENTER);
+                    let bw = c.text_width(tr("Rincian"), &self.fonts.semi) + s(64);
+                    let (tx, tw) = (f.x + s(116), f.w - s(128) - bw);
+                    c.text(&format!("{total} MB"), &rect(tx, y + s(6), tw, s(40)), &self.fonts.head, k.text, LEFT);
+                    let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
+                    let unloaded = self.tabs.iter().filter(|t| t.page == Page::Web && t.view.is_none()).count();
+                    let own = self.mem.first().map_or(0.0, |m| m.1 as f64 / 1048576.0);
+                    c.text(&trf("Aplikasi Madify {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(tx, y + s(48), tw, s(22)), &self.fonts.ui, k.dim, LEFT);
+                    c.text(&trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]), &rect(tx, y + s(70), tw, s(22)), &self.fonts.ui, k.dim, LEFT);
+                    self.pill(c, rect(right - bw, y + s(31), bw, s(38)), "\u{E950}", "Rincian", Hit::Set(BUTTON, 2), false);
+                }
+                let sel = LIMITS.iter().position(|v| *v == self.set.mem_limit).unwrap_or(2);
+                self.set_pick(c, f, "Batas memori", "Lewat batas, tab lain langsung ditidurkan", &["Mati", "500 MB", "800 MB", "1.5 GB"], sel, LIMIT);
+                self.set_toggle(c, f, "Kurangi penulisan ke SSD", "Cache web hanya di memori. Halaman yang pernah dibuka bisa dimuat lebih lama", 6);
+                self.set_toggle(c, f, "Akselerasi hardware", "Matikan jika video buram atau tampilan situs rusak", 14);
+            }
+            KEYS => {
+                let sub = "Klik salah satu di bawah, lalu tekan kombinasi tombol yang baru";
+                if self.set.keys.is_empty() {
+                    self.set_note(c, f, "Ubah pintasan", sub);
+                } else {
+                    self.set_button(c, f, "Ubah pintasan", sub, "Kembalikan bawaan", 17, false);
+                }
+                // Find in page belongs to the web engine, so it comes last and cannot be changed.
+                let shown: Vec<usize> = (0..=keys::ACTS.len()).filter(|i| self.want(f, &[keys::ACTS.get(*i).map_or("Cari di halaman", |a| a.label)])).collect();
+                if shown.is_empty() {
+                    return;
+                }
+                let gap = s(10);
+                let cols = if f.w >= s(620) { 2 } else { 1 };
+                let cw = (f.w - (cols - 1) * gap) / cols;
+                let top = self.next(c, f, (shown.len() as i32 + cols - 1) / cols * s(58) + gap).top + gap;
+                for (n, i) in shown.into_iter().enumerate() {
+                    let n = n as i32;
+                    let r = rect(f.x + n % cols * (cw + gap), top + n / cols * s(58), cw, s(50));
+                    if r.bottom < area.top || r.top > area.bottom {
+                        continue;
+                    }
+                    let (name, names, h) = match keys::ACTS.get(i) {
+                        Some(a) => (a.label, keys::names(keys::now(i)), Some(Hit::Set(KEY, i as u8))),
+                        None => ("Cari di halaman", vec!["Ctrl".into(), "F".into()], None),
+                    };
+                    self.card(c, &r, h.map_or(0.0, |h| self.glow(h)));
+                    if let Some(h) = h {
+                        self.hits.push((r, h));
+                    }
+                    let mut kx = r.right - s(12);
+                    for key in names.iter().rev() {
+                        let kw = (c.text_width(key, &self.fonts.semi) + s(18)).max(s(30));
+                        self.key_cap(c, rect(kx - kw, r.top + s(11), kw, s(27)), key, &self.fonts.semi);
+                        kx -= kw + s(6);
+                    }
+                    c.text(tr(name), &RECT { left: r.left + s(18), top: r.top, right: kx, bottom: r.bottom }, &self.fonts.bold, if h.is_some() { k.text } else { k.dim }, LEFT);
+                }
+            }
+            ACCOUNT => {
+                f.also = "Google";
+                if self.want(f, &["Akun", "Masuk dengan Google", "Keluar dari akun"]) {
+                    let r = self.next(c, f, s(116));
+                    self.account_card(c, rect(f.x, r.top, f.w, s(104)));
+                }
+                self.set_note(c, f, "Privasi akun", "Hanya nama, email, dan foto yang disimpan, di komputer ini saja");
+                // Sync goes through the Google account, so it is left out of builds that cannot sign in.
+                if self.account.is_some() || crate::google::config(&self.dir).is_some() {
+                    self.set_toggle(c, f, "Sinkron antarperangkat (opsional)", "Menyalin bookmark, riwayat, dan pengaturan ke Google Drive milikmu", 7);
+                }
+                self.group(f, "Data");
+                f.also = "Chrome Edge Firefox";
+                self.set_button(c, f, "Impor bookmark dan riwayat", "Dari browser lain di komputer ini, atau dari berkas HTML", "Impor", 9, false);
+                if !self.private {
+                    self.set_button(c, f, "Impor kata sandi", "Berkas CSV hasil ekspor dari browser atau pengelola kata sandi lain", "Impor", 15, false);
+                }
+                self.set_button(c, f, "Ekspor bookmark", "Berkas HTML yang bisa dibuka browser lain", "Ekspor", 10, false);
+                let dir = self.dir.display().to_string();
+                self.set_button(c, f, "Folder data", &dir, "Buka folder", 3, false);
+            }
+            _ => {
+                f.also = "Madify WebView2";
+                let v = trf("Versi {}", &[&env!("CARGO_PKG_VERSION")]);
+                if self.want(f, &[&v]) {
+                    let y = self.next(c, f, s(112)).top;
+                    c.logo(f.x, y + s(4), s(84));
+                    c.text("Madify", &rect(f.x + s(108), y + s(2), f.w - s(108), s(40)), &self.fonts.head, k.text, LEFT);
+                    c.text(&v, &rect(f.x + s(108), y + s(42), f.w - s(108), s(24)), &self.fonts.bold, ac, LEFT);
+                    let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}", &[&engine::version()]);
+                    c.text(&e, &rect(f.x + s(108), y + s(66), f.w - s(108), s(24)), &self.fonts.ui, k.dim, LEFT);
+                }
+                if crate::store::package().is_none() {
+                    self.set_toggle(c, f, "Beri tahu versi baru", "Madify menanyakan rilis terbaru ke GitHub", 4);
+                }
+                self.set_button(c, f, "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
+            }
+        }
+    }
+
+    /// Width of the settings menu on the left. In a narrow window only its icons are left.
+    fn nav_w(&self, w: i32) -> (bool, i32) {
+        let wide = w >= self.s(820);
+        (wide, self.s(if wide { 256 } else { 64 }))
+    }
+
+    /// Box around the search in the settings: in the menu, or above the settings when the menu is narrow.
+    pub(super) fn find_rect(&self) -> RECT {
+        let s = |v: i32| self.s(v);
+        let w = self.content.right - self.content.left;
+        let (wide, nw) = self.nav_w(w);
+        if wide {
+            rect(s(16), self.content.top + s(20), nw - s(32), s(38))
+        } else {
+            rect(nw + s(26), self.content.top + s(12), (w - nw - s(52)).max(s(120)), s(38))
+        }
+    }
 
     fn paint_settings(&mut self, buf: &Surface) {
         let c = Canvas::new(&buf);
@@ -1185,283 +1779,86 @@ impl App {
         let ac = self.ac();
         c.fill(&area, k.page);
 
-        let wide = area.right >= s(820);
-        let nw = if wide { s(226) } else { s(64) };
-        let x = s(16) + nw + s(26);
-        let w = (area.right - x - s(26)).clamp(s(200), s(860));
+        let (wide, nw) = self.nav_w(area.right);
+        let side = if area.right >= s(1040) { s(60) } else { s(34) };
+        let x = nw + side;
+        let w = (area.right - x - side).clamp(s(200), s(860));
         let sec = self.section.min(SECTIONS.len() - 1);
-        let (title, sub, _) = SECTIONS[sec];
-        let y0 = area.top + s(20) - self.scroll;
+        let words: Vec<String> = self.seek.to_lowercase().split_whitespace().map(str::to_string).collect();
+        let finding = !words.is_empty();
+        let pin = if wide { 0 } else { s(54) };
+        let y0 = area.top + pin + s(26) - self.scroll;
 
-        // gradient title ribbon
-        self.hero(&c, rect(x, y0, w, s(88)), tr(title), tr(sub), 0);
+        self.flat.set(true);
         self.last_row.set((i32::MIN, 0));
-        let mut y = y0 + s(100);
-        let rh = s(62);
-        let gap = s(10);
-        let right = x + w - s(18);
-        let row = move |y: i32| rect(x, y, w, rh);
-
-        match sec {
-            0 => {
-                y += self.theme_card(&c, x, y, w) + gap;
-                // wallpaper gallery
-                let cols = if w >= s(560) { 3 } else { 2 };
-                let tw = (w - s(36) - (cols - 1) * s(14)) / cols;
-                let th = tw * 9 / 16;
-                let count = scene::NAMES.len() as i32 + 1;
-                let rows = (count + cols - 1) / cols;
-                let card = rect(x, y, w, s(50) + rows * (th + s(38)));
-                self.card(&c, &card, 0.0);
-                c.text(tr("Wallpaper home page"), &rect(x + s(20), y + s(4), w - s(40), s(40)), &self.fonts.bold, k.text, LEFT);
-                self.make_thumbs(buf.dc, tw, th);
-                let own = self.set.wallpaper.strip_prefix("file:").map(str::to_string);
-                if own.is_some() && self.own_thumb.as_ref().is_none_or(|(n, t)| Some(n) != own.as_ref() || t.w != tw) {
-                    let sf = Surface::new(buf.dc, tw, th);
-                    let name = own.clone().unwrap_or_default();
-                    if let Some(i) = Image::from_file(&self.dir.join(&name)) {
-                        Canvas::hq(sf.dc).cover(&i, tw, th);
-                    }
-                    self.own_thumb = Some((name, sf));
-                }
-                for i in 0..count {
-                    let tx = x + s(18) + (i % cols) * (tw + s(14));
-                    let ty = y + s(46) + (i / cols) * (th + s(38));
-                    self.wall_tile(&c, buf, rect(tx, ty, tw, th), i as usize, k.field);
-                }
-                y = card.bottom + gap;
-
-                self.mode_row(&c, row(y));
-                y += rh;
-                self.toggle_row(&c, row(y), "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Kiosy Browser memakai warna gelap", 15);
-                y += rh;
-                let sel = SCALES.iter().position(|v| *v == self.set.scale).unwrap_or(1);
-                self.pick_row(&c, row(y), "Ukuran tampilan", "Tab, toolbar, dan menu. Halaman web tidak ikut", &["90%", "100%", "110%", "125%", "150%"], sel, SCALE);
-                y += rh;
-                self.toggle_row(&c, row(y), "Ikon menu satu warna", "Mengikuti warna tema, bukan warna-warni", 16);
-                y += rh;
-                self.toggle_row(&c, row(y), "Tampilan ringkas", "Bar tab dan toolbar lebih pendek, halaman lebih luas", 10);
-                y += rh;
-                self.button_row(&c, row(y), "Tombol toolbar", "Pilih tombol yang tampil, atau klik kanan di toolbar", "Atur", 11, false);
-                y += rh;
-                self.button_row(&c, row(y), "Halaman awal", "Pilih yang tampil: jam, sapaan, bookmark, dan tombol", "Atur", 12, false);
-                y += rh;
-                self.toggle_row(&c, row(y), "Bar bookmark", "Deretan bookmark di bawah kotak alamat", 1);
-                y += rh;
-                if self.set.bookmark_bar {
-                    self.toggle_row(&c, row(y), "Bar bookmark hanya di tab baru", "Disembunyikan saat membuka situs", 8);
-                    y += rh;
-                    self.toggle_row(&c, row(y), "Bar bookmark hanya ikon", "Logo situs tanpa nama, jadi muat lebih banyak", 11);
-                    y += rh;
-                }
-                self.toggle_row(&c, row(y), "Tab vertikal", "Tab berjajar ke bawah di sisi kiri. Ctrl+Shift+,", 5);
-                y += rh;
-                if self.set.side_tabs {
-                    self.toggle_row(&c, row(y), "Tab vertikal ringkas", "Hanya ikon, melebar saat disentuh kursor", 9);
-                    y += rh;
-                }
+        let mut f = Flow { x, w, y: y0 + s(96), first: true, words, ..Default::default() };
+        let (title, sub) = if finding {
+            for (i, (name, ..)) in SECTIONS.iter().enumerate() {
+                (f.place, f.sub, f.head) = (tr(name).into(), String::new(), Some(tr(name).into()));
+                self.paint_section(&c, buf, &mut f, i);
             }
-            1 => {
-                self.toggle_row(&c, row(y), "Kawah Hidup", "Lava di wallpaper Kawah membesar saat memori naik, langitnya ikut jam", 3);
-                y += rh;
-                let labels = ["5 menit", "10 menit", "30 menit", "1 jam"];
-                let l = self.probe(&c, right, &labels);
-                self.row_card(&c, row(y), "Tab Kilat: waktu hangus", "Tab privat yang menutup dirinya sendiri", l, 0.0);
-                let sel = BURNS.iter().position(|v| *v == self.set.burn_min).unwrap_or(1);
-                self.segments(&c, right, y + rh / 2, &labels, sel, BURN);
-                y += rh;
-                self.button_row(&c, row(y), "Buka Tab Kilat", "Riwayat dan cookie-nya ikut hangus. Ctrl+Shift+E", "Nyalakan", 4, true);
-                y += rh;
-                self.button_row(&c, row(y), "Padamkan", "Tidurkan semua tab lain sekarang, tanpa menutupnya", "Padamkan", 5, true);
-                y += rh;
+            if f.found == 0 {
+                self.empty(&c, rect(x, f.y, w, s(160)), "\u{E721}", tr("Tidak ada pengaturan dengan kata itu"));
+                f.y += s(160);
             }
-            2 => {
-                let total = self.mem_total();
-                let card = rect(x, y, w, s(132));
-                self.card(&c, &card, 0.0);
-                let ring = rect(x + s(24), y + s(20), s(92), s(92));
-                c.arc(&ring, s(9), op(k.hover), 0.0, 360.0);
-                c.arc(&ring, s(9), ga, -90.0, (360.0 * self.heat()).max(4.0));
-                c.text(&format!("{:.0}%", self.heat() * 100.0), &ring, &self.fonts.bold, k.text, CENTER);
-                c.text(&format!("{total} MB"), &rect(x + s(140), y + s(24), w - s(320), s(40)), &self.fonts.head, k.text, LEFT);
-                let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
-                let unloaded = self.tabs.iter().filter(|t| t.page == Page::Web && t.view.is_none()).count();
-                let own = self.mem.first().map_or(0.0, |m| m.1 as f64 / 1048576.0);
-                c.text(&trf("Aplikasi Kiosy Browser {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(x + s(140), y + s(64), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
-                c.text(&trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]), &rect(x + s(140), y + s(86), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
-                self.pill(&c, rect(right - s(132), y + s(48), s(132), s(38)), "\u{E950}", "Rincian", Hit::Set(BUTTON, 2), false);
-                y = card.bottom + gap;
-                self.limit_row(&c, row(y));
-                y += rh;
-                let labels = ["15 dtk", "30 dtk", "1 mnt", "5 mnt"];
-                let l = self.probe(&c, right, &labels);
-                self.row_card(&c, row(y), "Tidurkan tab", "Kecuali yang bersuara atau mengunduh", l, 0.0);
-                let sel = SLEEPS.iter().position(|v| *v == self.set.sleep_secs).unwrap_or(1);
-                self.segments(&c, right, y + rh / 2, &labels, sel, SLEEP);
-                y += rh;
-                let labels = ["Tidak", "5 mnt", "15 mnt", "30 mnt"];
-                let l = self.probe(&c, right, &labels);
-                self.row_card(&c, row(y), "Lepas dari memori", "Paling hemat, tapi isian formulir hilang", l, 0.0);
-                let sel = DISCARDS.iter().position(|v| *v == self.set.discard_min).unwrap_or(0);
-                self.segments(&c, right, y + rh / 2, &labels, sel, DISCARD);
-                y += rh;
-                self.button_row(&c, row(y), "Situs yang tidak ditidurkan", "Tetap jalan di belakang, misalnya musik atau obrolan", "Tambah", 13, false);
-                y += rh;
-                if !self.set.awake.is_empty() {
-                    y += gap;
-                }
-                for (i, d) in self.set.awake.clone().iter().enumerate() {
-                    let r = rect(x + s(24), y, w - s(24), s(44));
-                    if r.bottom > area.top && r.top < area.bottom {
-                        self.card(&c, &r, 0.0);
-                        c.text(d, &RECT { left: r.left + s(18), right: right - s(44), ..r }, &self.fonts.ui, k.text, LEFT);
-                        self.button(&c, rect(right - s(34), y + s(5), s(34), s(34)), "\u{E74D}", Hit::Set(UNWAKE, i as u8), true, Some(k.dim));
-                    }
-                    y += s(44) + gap;
-                }
-                self.toggle_row(&c, row(y), "Kurangi penulisan ke SSD", "Cache web hanya di memori. Halaman yang pernah dibuka bisa dimuat lebih lama", 6);
-                y += rh;
-            }
-            3 => {
-                let n = engine::BLOCK_COUNT.get();
-                self.toggle_row(&c, row(y), "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Kiosy Browser dibuka", &[&n]), 0);
-                y += rh;
-                self.toggle_row(&c, row(y), "Tahan video otomatis", "Video dan suara menunggu sampai kamu mengeklik halamannya", 12);
-                y += rh;
-                self.button_row(&c, row(y), "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
-                y += rh;
-                self.button_row(&c, row(y), "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Kiosy Browser", "Hapus data", 1, false);
-                y += rh;
-            }
-            4 => {
-                self.pick_row(&c, row(y), "Bahasa", "Bahasa halaman web ikut berubah setelah Kiosy Browser dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
-                y += rh;
-                self.pick_row(&c, row(y), "Mesin pencari", "Dipakai saat ketikan bukan alamat", &ENGINES.map(|e| e.0), self.set.engine, ENGINE);
-                y += rh;
-                self.toggle_row(&c, row(y), "Pulihkan tab saat Kiosy Browser dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
-                y += rh;
-                if crate::store::package().is_none() {
-                    if self.is_default {
-                        self.row_card(&c, row(y), "Browser default", "Tautan dari aplikasi lain dibuka di Kiosy Browser", right, 0.0);
-                    } else {
-                        self.button_row(&c, row(y), "Browser default", "Buka pengaturan Windows, lalu pilih Kiosy Browser", "Jadikan default", 8, false);
-                    }
-                    y += rh;
-                }
-                let to = if self.set.downloads.is_empty() { tr("Folder Downloads di Windows").to_string() } else { self.set.downloads.clone() };
-                self.button_row(&c, row(y), "Folder unduhan", &to, "Ganti", 14, false);
-                y += rh;
-                self.toggle_row(&c, row(y), "Tanya lokasi setiap mengunduh", "Pilih folder dan nama berkas sebelum unduhan dimulai", 13);
-                y += rh;
-                self.toggle_row(&c, row(y), "Akselerasi hardware", "Matikan jika video buram atau tampilan situs rusak", 14);
-                y += rh;
-                self.button_row(&c, row(y), "Impor bookmark dan riwayat", "Dari browser lain di komputer ini, atau dari berkas HTML", "Impor", 9, false);
-                y += rh;
-                if !self.private {
-                    self.button_row(&c, row(y), "Impor kata sandi", "Berkas CSV hasil ekspor dari browser atau pengelola kata sandi lain", "Impor", 15, false);
-                    y += rh;
-                }
-                self.button_row(&c, row(y), "Ekspor bookmark", "Berkas HTML yang bisa dibuka browser lain", "Ekspor", 10, false);
-                y += rh;
-                let dir = self.dir.display().to_string();
-                self.button_row(&c, row(y), "Folder data", &dir, "Buka folder", 3, false);
-                y += rh;
-            }
-            5 => {
-                const KEYS: [(&str, &str); 16] = [
-                    ("Tab baru", "Ctrl+T"), ("Tab Kilat", "Ctrl+Shift+E"), ("Tutup tab", "Ctrl+W"),
-                    ("Buka lagi tab tertutup", "Ctrl+Shift+T"), ("Pindah tab", "Ctrl+Tab"), ("Kotak alamat", "Ctrl+L"),
-                    ("Bookmark halaman", "Ctrl+D"), ("Riwayat", "Ctrl+H"), ("Unduhan", "Ctrl+J"), ("Cari di halaman", "Ctrl+F"),
-                    ("Jendela privat", "Ctrl+Shift+N"), ("Muat ulang", "F5"), ("Layar penuh", "F11"), ("Home page", "Alt+Home"),
-                    ("Video di jendela kecil", "Alt+P"), ("Tab vertikal", "Ctrl+Shift+,"),
-                ];
-                let cols = if w >= s(620) { 2 } else { 1 };
-                let cw = (w - (cols - 1) * gap) / cols;
-                for (i, (name, keys)) in KEYS.iter().enumerate() {
-                    let r = rect(x + (i as i32 % cols) * (cw + gap), y + (i as i32 / cols) * s(58), cw, s(50));
-                    self.card(&c, &r, 0.0);
-                    let mut kx = r.right - s(12);
-                    for key in keys.split('+').rev() {
-                        let kw = (c.text_width(key, &self.fonts.semi) + s(18)).max(s(30));
-                        let kr = rect(kx - kw, r.top + s(11), kw, s(27));
-                        c.round(&RECT { bottom: kr.bottom + s(2), ..kr }, s(7), op(lerp(k.hover, ac, 0.35)));
-                        c.round(&kr, s(7), op(k.hover));
-                        c.text(key, &kr, &self.fonts.semi, k.text, CENTER);
-                        kx -= kw + s(6);
-                    }
-                    c.text(tr(name), &RECT { left: r.left + s(18), top: r.top, right: kx, bottom: r.bottom }, &self.fonts.bold, k.text, LEFT);
-                }
-                y += (KEYS.len() as i32 + cols - 1) / cols * s(58);
-            }
-            6 => {
-                self.account_card(&c, rect(x, y, w, s(104)));
-                y += s(104) + gap;
-                self.row_card(&c, row(y), "Privasi akun", "Hanya nama, email, dan foto yang disimpan, di komputer ini saja", right, 0.0);
-                y += rh;
-                self.button_row(&c, row(y), "Impor dari Chrome atau browser lain", "Bookmark dan riwayat dari profil di komputer ini", "Impor", 9, true);
-                y += rh;
-                // Sync goes through the Google account, so it is left out of builds that cannot sign in.
-                if self.account.is_some() || crate::google::config(&self.dir).is_some() {
-                    self.toggle_row(&c, row(y), "Sinkron antarperangkat (opsional)", "Menyalin bookmark, riwayat, dan pengaturan ke Google Drive milikmu", 7);
-                    y += rh;
-                }
-            }
-            7 => y = self.paint_dns(&c, x, y, w),
-            _ => {
-                let card = rect(x, y, w, s(250));
-                self.card(&c, &card, 0.0);
-                let cx = x + w / 2;
-                c.logo(cx - s(46), y + s(24), s(92));
-                c.text("Kiosy Browser", &rect(x, y + s(126), w, s(40)), &self.fonts.head, k.text, CENTER);
-                c.text(&trf("Versi {}", &[&env!("CARGO_PKG_VERSION")]), &rect(x, y + s(166), w, s(24)), &self.fonts.bold, ac, CENTER);
-                let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}", &[&engine::version()]);
-                c.text(&e, &rect(x + s(16), y + s(196), w - s(32), s(24)), &self.fonts.ui, k.dim, CENTER);
-                y = card.bottom + gap;
-                if crate::store::package().is_none() {
-                    self.toggle_row(&c, row(y), "Beri tahu versi baru", "Kiosy Browser menanyakan rilis terbaru ke GitHub", 4);
-                    y += rh;
-                }
-                self.button_row(&c, row(y), "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
-                y += rh;
-            }
-        }
+            (tr("Cari pengaturan").to_string(), trf("{} pengaturan cocok", &[&f.found]))
+        } else {
+            self.paint_section(&c, buf, &mut f, sec);
+            (tr(SECTIONS[sec].0).to_string(), tr(SECTIONS[sec].1).to_string())
+        };
+        self.flat.set(false);
         self.last_row.set((i32::MIN, 0));
-        let max = (y + self.scroll + s(20) - area.bottom).max(0);
-        self.scroll_max = max;
 
-        // sidebar, drawn last so that it is always on top
-        let nav = rect(s(16), area.top + s(20), nw, area.bottom - area.top - s(40));
-        self.card(&c, &nav, 0.0);
-        c.logo(nav.left + s(15), nav.top + s(16), s(34));
-        if wide {
-            c.text("Kiosy Browser", &rect(nav.left + s(60), nav.top + s(14), nw - s(70), s(38)), &self.fonts.title, k.text, LEFT);
+        // title, with the Madify volcano at the far end
+        let hill = if w >= s(480) { s(200) } else { 0 };
+        c.text(&title, &rect(x, y0, w - hill, s(40)), &self.fonts.head, k.text, LEFT);
+        c.text(&sub, &rect(x, y0 + s(40), w - hill, s(24)), &self.fonts.ui, k.dim, LEFT);
+        if hill > 0 {
+            c.volcano(&RECT { left: x + w - hill, top: y0 + s(4), right: x + w, bottom: y0 + s(68) }, op(lerp(k.page, ga, 0.24)), op(gb));
         }
-        // In short windows the spacing tightens so that every menu entry stays visible.
-        let step = ((nav.bottom - nav.top - s(76)) / SECTIONS.len() as i32).clamp(s(20), s(46));
-        for (i, (name, _, g)) in SECTIONS.iter().enumerate() {
+        self.scroll_max = (f.y + self.scroll + s(28) - area.bottom).max(0);
+
+        // the menu and the search box, drawn last so that they are always on top
+        if !wide {
+            c.fill(&RECT { bottom: area.top + pin, ..area }, k.page);
+            self.hits.iter_mut().for_each(|(r, _)| r.top = r.top.max(area.top + pin));
+        }
+        c.fill(&RECT { right: nw, ..area }, k.page);
+        c.fill(&RECT { left: nw - 1, right: nw, ..area }, k.hover);
+        // In short windows the spacing tightens so that every entry stays visible.
+        let top = area.top + if wide { s(64) } else { s(16) };
+        let groups = SECTIONS.iter().filter(|x| !x.3.is_empty()).count() as i32;
+        let full = area.bottom - top - s(12);
+        let head = if wide && full >= groups * s(30) + SECTIONS.len() as i32 * s(28) { s(30) } else { 0 };
+        let step = ((full - groups * head) / SECTIONS.len() as i32).clamp(s(20), s(42));
+        let mut y = top;
+        for (i, (name, _, g, group)) in SECTIONS.iter().enumerate() {
+            if !group.is_empty() && head > 0 {
+                c.text(tr(group), &rect(s(28), y, nw - s(40), head), &self.fonts.small, k.dim, LEFT);
+                y += head;
+            }
             let hit = Hit::Nav(i);
-            let r = rect(nav.left + s(9), nav.top + s(66) + i as i32 * step, nw - s(18), step - s(4).min(step / 8));
-            if r.bottom > nav.bottom {
-                break;
-            }
+            let edge = if wide { s(16) } else { s(9) };
+            let r = rect(edge, y, nw - 2 * edge, step - s(3).min(step / 8));
+            y += step;
             let v = self.glow(hit);
-            let on = i == sec;
+            let on = i == sec && !finding;
             if on {
-                c.round2(&r, s(12), 0x4d << 24 | ga & 0xffffff, 0x24 << 24 | gb & 0xffffff);
+                c.round2(&r, s(10), 0x59 << 24 | ga & 0xffffff, 0x2b << 24 | gb & 0xffffff);
             } else if v > 0.0 {
-                c.round(&r, s(12), ((v * 255.0) as u32) << 24 | k.hover);
+                c.round(&r, s(10), ((v * 255.0) as u32) << 24 | k.field);
             }
-            let slide = if on { 0 } else { (v * s(3) as f32) as i32 };
-            let fg = if on { k.text } else { lerp(k.dim, k.text, v) };
-            c.text(g, &rect(r.left + s(12) + slide, r.top, s(22), r.bottom - r.top), &self.fonts.icon, if on { ac } else { fg }, CENTER);
+            let fg = if on { k.text } else { lerp(k.dim, k.text, v.max(0.5)) };
+            c.text(g, &rect(r.left + s(12), r.top, s(22), r.bottom - r.top), &self.fonts.icon, if on { ac } else { lerp(k.dim, k.text, v) }, CENTER);
             if wide {
-                c.text(tr(name), &rect(r.left + s(46) + slide, r.top, nw - s(74), r.bottom - r.top), &self.fonts.bold, fg, LEFT);
+                c.text(tr(name), &rect(r.left + s(46), r.top, r.right - r.left - s(54), r.bottom - r.top), &self.fonts.bold, fg, LEFT);
             }
             self.hits.push((r, hit));
         }
+        self.paint_seek_box(&c, self.find_rect(), "Cari pengaturan");
     }
 
-    /// Gradient title ribbon, 88 high, with the Kiosy Browser volcano. `taken` = width used by buttons at the right end.
+    /// Gradient title ribbon, 88 high, with the Madify volcano. `taken` = width used by buttons at the right end.
     pub(super) fn hero(&self, c: &Canvas, r: RECT, title: &str, sub: &str, taken: i32) {
         let s = |v: i32| self.s(v);
         let (a, b) = self.grad();
@@ -1477,6 +1874,14 @@ impl App {
         let w = right - r.left - s(36);
         c.text(title, &rect(r.left + s(24), r.top + s(13), w, s(38)), &self.fonts.head, 0xffffff, LEFT);
         c.text(sub, &rect(r.left + s(24), r.top + s(50), w, s(22)), &self.fonts.bold, 0xffffff, LEFT);
+    }
+
+    /// One key of a shortcut, drawn as a key cap.
+    fn key_cap(&self, c: &Canvas, r: RECT, name: &str, font: &Font) {
+        let (k, s) = (self.col(), |v: i32| self.s(v));
+        c.round(&RECT { bottom: r.bottom + s(2), ..r }, s(7), op(lerp(k.hover, self.ac(), 0.35)));
+        c.round(&r, s(7), op(k.hover));
+        c.text(name, &r, font, k.text, CENTER);
     }
 
     /// Card for a list that is still empty.
@@ -1504,11 +1909,13 @@ impl App {
         let (ga, gb) = self.grad();
         let ac = self.ac();
         let hit = Hit::Set(WALL, i as u8);
-        let last = i == scene::NAMES.len();
+        let (last, plain) = (i == OWN_TILE, i == PLAIN_TILE);
         let own = self.set.wallpaper.starts_with("file:");
-        let on = if last { own } else { self.set.wallpaper == format!("tema:{i}") };
+        let on = if last { own } else if plain { self.plain_wall() } else { self.set.wallpaper == format!("tema:{i}") };
         let g = self.glow(hit);
-        if last && !own {
+        if plain {
+            c.fill(&r, k.page);
+        } else if last && !own {
             c.fill(&r, k.page);
             c.text("\u{E710}", &r, &self.fonts.big, lerp(k.dim, ac, g), CENTER);
         } else if last {
@@ -1519,6 +1926,10 @@ impl App {
             self.thumbs[i].place(buf, r.left, r.top);
         }
         c.corners(&r, s(14), op(bg));
+        if plain || last && !own {
+            // These two have the color of the page, so an outline shows where they are.
+            c.ring(&r, s(14), 1, op(k.hover), op(k.hover));
+        }
         if on {
             c.ring(&inset(&r, -s(3)), s(17), s(3), ga, gb);
             let b = rect(r.right - s(32), r.top + s(8), s(24), s(24));
@@ -1528,7 +1939,7 @@ impl App {
             let a = ((g * 255.0) as u32) << 24;
             c.ring(&inset(&r, -s(2)), s(16), s(2), a | ga & 0xffffff, a | gb & 0xffffff);
         }
-        let name = if last { "Gambar sendiri" } else { scene::NAMES[i] };
+        let name = if last { "Gambar sendiri" } else if plain { "Polos" } else { scene::NAMES[i] };
         c.text(tr(name), &rect(r.left + s(4), r.bottom + s(5), r.right - r.left - s(8), s(24)), &self.fonts.semi, if on { k.text } else { lerp(k.dim, k.text, g) }, LEFT);
         self.hits.push((RECT { bottom: r.bottom + s(28), ..r }, hit));
     }
@@ -1554,44 +1965,6 @@ impl App {
         }
     }
 
-    /// Theme choices shown as miniature windows. Returns the height of the card.
-    fn theme_card(&mut self, c: &Canvas, x: i32, y: i32, w: i32) -> i32 {
-        let k = self.col();
-        let dpi = self.dpi;
-        let s = move |v: i32| v * dpi / 96;
-        let n = THEMES.len() as i32;
-        let cols = if w >= s(700) { 6 } else if w >= s(460) { 4 } else { 3 };
-        let tw = (w - s(36) - (cols - 1) * s(12)) / cols;
-        let th = s(72);
-        let h = s(50) + (n + cols - 1) / cols * (th + s(32)) + s(4);
-        self.card(c, &rect(x, y, w, h), 0.0);
-        c.text(tr("Tema"), &rect(x + s(20), y + s(4), w - s(40), s(40)), &self.fonts.bold, k.text, LEFT);
-        for (i, t) in THEMES.iter().enumerate() {
-            let r = rect(x + s(18) + (i as i32 % cols) * (tw + s(12)), y + s(46) + (i as i32 / cols) * (th + s(32)), tw, th);
-            let hit = Hit::Set(ACCENT, i as u8);
-            let on = self.set.accent == i;
-            let m = colors(i, self.dark, self.black());
-            let (a, b) = (op(t.1), op(t.2));
-            let g = self.glow(hit);
-            if on {
-                c.round2(&inset(&r, -s(3)), s(15), a, b);
-            } else {
-                c.round(&inset(&r, -s(2)), s(14), op(lerp(k.hover, t.1, g)));
-            }
-            // miniature window: bar, address box, cards
-            c.round(&r, s(12), op(m.page));
-            c.round(&rect(r.left, r.top, tw, s(26)), s(12), op(m.bar));
-            c.round2(&rect(r.left + s(8), r.top + s(9), s(8), s(8)), s(4), a, b);
-            c.round(&rect(r.left + s(22), r.top + s(7), tw - s(32), s(12)), s(6), op(m.field));
-            c.round2(&rect(r.left + s(8), r.top + s(34), tw - s(16), s(14)), s(6), a, b);
-            c.round(&rect(r.left + s(8), r.top + s(54), (tw - s(22)) / 2, s(11)), s(5), op(m.field));
-            c.round(&rect(r.left + s(14) + (tw - s(22)) / 2, r.top + s(54), (tw - s(22)) / 2, s(11)), s(5), op(m.hover));
-            c.text(tr(t.0), &rect(r.left, r.bottom + s(5), tw, s(20)), &self.fonts.semi, if on { k.text } else { lerp(k.dim, k.text, g) }, CENTER);
-            self.hits.push((r, hit));
-        }
-        h
-    }
-
     // ---- DNS ----
 
     /// The chosen DoH address; empty means the system default.
@@ -1606,7 +1979,7 @@ impl App {
     fn pick_dns(&mut self, i: usize) {
         let own = DNS.len() - 1;
         if i >= own && (self.set.dns_own.is_empty() || self.set.dns == own) {
-            // The address is typed into the address box, the only permanent input box in Kiosy Browser.
+            // The address is typed into the address box, the only permanent input box in Madify.
             self.set_edit("dns:https://");
             self.typed = true;
             unsafe {
@@ -1631,7 +2004,7 @@ impl App {
         }
         self.typed = false;
         self.shown_url.1 = "\0".into();
-        self.section = 7;
+        self.section = DNS_SEC;
         self.open_page(Page::Settings);
         true
     }
@@ -1666,11 +2039,11 @@ impl App {
             self.hits.push((r, hit));
         }
         y += (DNS.len() as i32 + cols - 1) / cols * (s(100) + gap);
-        let r = rect(x, y, w, s(68));
+        let r = rect(x - s(18), y, w + s(36), s(68));
         if self.env.is_some() && engine::dns_active() != self.dns_url() {
             self.button_row(c, r, "Terapkan sekarang", "Semua halaman yang terbuka akan dimuat ulang", "Terapkan", 7, true);
         } else {
-            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Kiosy Browser" };
+            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Madify" };
             let t = if self.set.dns == 0 { "DNS bawaan sistem dipakai" } else { "DNS pilihanmu dipakai" };
             self.row_card(c, r, t, safe, r.right - s(18), 0.0);
         }
@@ -1715,6 +2088,11 @@ impl App {
 
     /// A row with a segmented choice on the right.
     #[allow(clippy::too_many_arguments)]
+    /// The built-in search engine to mark as chosen; past the end when the user's own is in use.
+    pub(super) fn engine_shown(&self) -> usize {
+        if self.set.own_search().is_some() { ENGINES.len() } else { self.set.engine }
+    }
+
     pub(super) fn pick_row(&mut self, c: &Canvas, r: RECT, title: &str, sub: &str, labels: &[&str], sel: usize, key: u8) {
         let right = r.right - self.s(18);
         let l = self.probe(c, right, labels);
@@ -1760,6 +2138,7 @@ impl App {
         let i = v as usize;
         match key {
             WALL if i < scene::NAMES.len() => self.handle(Ev::Wallpaper(format!("tema:{i}"))),
+            WALL if i == PLAIN_TILE => self.handle(Ev::Wallpaper(PLAIN.into())),
             WALL => self.modals.push(Modal::PickImage),
             ACCENT => {
                 self.set.accent = i.min(THEMES.len() - 1);
@@ -1780,6 +2159,10 @@ impl App {
             }
             SLEEP => self.set.sleep_secs = SLEEPS[i.min(3)],
             DISCARD => self.set.discard_min = DISCARDS[i.min(3)],
+            SIDE => {
+                (self.set.side_shut, self.set.side_slim) = (i == 0, i == 2);
+                self.side_show(false);
+            }
             LIMIT => self.set.mem_limit = LIMITS[i.min(3)],
             BURN => self.set.burn_min = BURNS[i.min(3)],
             LANG => {
@@ -1787,16 +2170,32 @@ impl App {
                 lang::set(self.set.lang);
                 self.turn_around();
             }
-            ENGINE => self.set.engine = i.min(ENGINES.len() - 1),
+            ENGINE => {
+                self.set.engine = i.min(ENGINES.len() - 1);
+                self.set.search_own.clear();
+            }
+            OWN_USE => {
+                if let Some(u) = self.set.searches.get(i) {
+                    self.set.search_own = u.clone();
+                }
+            }
+            OWN_EDIT => self.handle(Ev::SearchEdit(i)),
+            OWN_DROP if i < self.set.searches.len() => {
+                if self.set.searches.remove(i) == self.set.search_own {
+                    self.set.search_own.clear();
+                }
+            }
+            OWN_DROP => {}
+            KEY => self.open_keys(i.min(keys::ACTS.len() - 1)),
             TOGGLE => match i {
                 0 => {
                     self.set.adblock = !self.set.adblock;
-                    engine::ADBLOCK.set(self.set.adblock);
+                    self.switch_blocker();
                 }
                 1 => self.set.bookmark_bar = !self.set.bookmark_bar,
                 2 => self.set.restore = !self.set.restore,
                 3 => self.set.live_wall = !self.set.live_wall,
-                5 => self.set.side_tabs = !self.set.side_tabs,
+                5 => self.side_turn(),
                 8 => self.set.bar_home = !self.set.bar_home,
                 9 => self.set.side_slim = !self.set.side_slim,
                 10 => self.set.compact = !self.set.compact,
@@ -1823,6 +2222,8 @@ impl App {
                     self.apply_mode();
                 }
                 16 => self.set.plain_icons = !self.set.plain_icons,
+                17 => self.set.no_notes = !self.set.no_notes,
+                18 => self.set.no_complete = !self.set.no_complete,
                 _ => self.set.updates = !self.set.updates,
             },
             _ => match i {
@@ -1845,8 +2246,19 @@ impl App {
                 11 => self.modals.push(Modal::ToolMenu),
                 12 => self.modals.push(Modal::HomeMenu),
                 13 => self.open_name(AWAKE_NEW, ""),
+                16 => {
+                    self.search_for = None;
+                    self.open_name(SEARCH_NEW, "");
+                }
                 14 => self.modals.push(Modal::DownloadDir),
                 10 => self.modals.push(Modal::ExportMarks),
+                18 => self.walls_all = !self.walls_all,
+                19 => self.modals.push(Modal::PickImage),
+                17 => {
+                    self.set.keys.clear();
+                    keys::set(&[]);
+                    self.save_settings();
+                }
                 _ => self.handle(Ev::Douse),
             },
         }
@@ -1876,18 +2288,23 @@ impl App {
         let w = s(860).min(area.right - s(40));
         let x = (area.right - w) / 2;
         let rh = s(64);
-        let n = self.row_count();
-        self.scroll_max = (s(130) + n as i32 * rh + s(20) - (area.bottom - area.top)).max(0);
-        let y0 = area.top + s(20) - self.scroll;
+        let marks = if page == Page::Bookmarks { self.mark_rows() } else { Vec::new() };
+        let n = if page == Page::Bookmarks { marks.len() } else { self.row_count() };
+        let finding = page == Page::Bookmarks && !self.seek.trim().is_empty();
+        let pin = if self.seek_shown() { s(48) } else { 0 };
+        let from = self.hits.len();
+        self.scroll_max = (pin + s(130) + n as i32 * rh + s(20) - (area.bottom - area.top)).max(0);
+        let y0 = area.top + pin + s(20) - self.scroll;
         let hero = rect(x, y0, w, s(88));
         let (glyph, sub) = match page {
+            Page::Bookmarks if finding => ("\u{E721}", trf("{} bookmark cocok", &[&n])),
             Page::History => ("\u{E81C}", trf("{} kunjungan tersimpan di komputer ini", &[&n])),
             Page::Bookmarks if self.open_dir().is_empty() => ("\u{E735}", trf("{} situs tersimpan", &[&self.marks.len()])),
             Page::Bookmarks => ("\u{E8B7}", trf("{} situs tersimpan", &[&(n - 1)])),
             _ => ("\u{E950}", trf("Total {} MB  ·  diperbarui otomatis", &[&self.mem_total()])),
         };
         let head = match page {
-            Page::Bookmarks if !self.open_dir().is_empty() => self.open_dir().to_string(),
+            Page::Bookmarks if !finding && !self.open_dir().is_empty() => self.open_dir().to_string(),
             _ => tr(page.info().map_or("", |p| p.2)).to_string(),
         };
         let button = match page {
@@ -1897,7 +2314,6 @@ impl App {
         };
         let bw = if button.is_empty() { 0 } else { c.text_width(button, &self.fonts.semi) + s(62) };
         self.hero(&c, hero, &head, &sub, bw);
-        let marks = if page == Page::Bookmarks { self.mark_rows() } else { Vec::new() };
         if page == Page::History && n > 0 {
             self.pill(&c, rect(hero.right - s(20) - bw, y0 + s(25), bw, s(38)), "\u{E74D}", "Hapus semua", Hit::ClearHistory, false);
         } else if page == Page::Bookmarks {
@@ -1905,7 +2321,7 @@ impl App {
         }
         let y1 = y0 + s(100);
         if n == 0 {
-            let m = if page == Page::History { tr("Belum ada riwayat") } else { tr("Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.") };
+            let m = if page == Page::History { tr("Belum ada riwayat") } else if finding { tr("Tidak ada bookmark dengan judul atau alamat itu") } else { tr("Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.") };
             self.empty(&c, rect(x, y1, w, s(160)), glyph, m);
         }
         let first = ((area.top - y1) / rh).max(0) as usize;
@@ -1914,7 +2330,7 @@ impl App {
             if y > area.bottom {
                 break;
             }
-            let (title, sub, right, del) = self.row(i);
+            let (title, sub, right, del) = self.row(i, &marks);
             let r = rect(x, y, w, rh - s(8));
             let g = self.glow(Hit::Row(i)).max(self.glow(Hit::RowDel(i)));
             self.card(&c, &r, if page == Page::Memory { 0.0 } else { g });
@@ -1938,7 +2354,7 @@ impl App {
             } else {
                 match marks.get(i) {
                     Some(e) => self.mark_badge(&c, *e, l, cy - s(13), s(26)),
-                    None => self.badge(&c, &sub, &title, l, cy - s(13), s(26), self.icons.get(host_of(&sub))),
+                    None => self.badge(&c, &sub, &title, l, cy - s(13), s(26), self.logo(host_of(&sub)).as_ref()),
                 }
                 l += s(42);
                 if del {
@@ -1967,6 +2383,9 @@ impl App {
                 c.text(&sub, &RECT { left: l, top: cy, right: end, bottom: cy + s(20) }, &self.fonts.small, k.dim, LEFT);
             }
         }
+        if pin > 0 {
+            self.paint_seek(&c, from);
+        }
     }
 
     pub fn paint_suggest(&self, dc: HDC) {
@@ -1982,7 +2401,7 @@ impl App {
             if i as i32 == self.sugg_sel {
                 c.round(&rect(self.s(4), y + self.s(2), r.right - self.s(8), h - self.s(4)), self.s(8), op(k.hover));
             }
-            self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.icons.get(host_of(&b.url)));
+            self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.logo(host_of(&b.url)).as_ref());
             let x = self.s(38);
             let w = r.right - x - self.s(10);
             c.text(&b.title, &rect(x, y + self.s(3), w, self.s(18)), &self.fonts.ui, k.text, LEFT);
@@ -1996,48 +2415,54 @@ impl App {
     /// Turn menu and dialog requests into our own windows; the rest goes back to the queue.
     pub(super) fn flush_modals(&mut self) {
         for m in std::mem::take(&mut self.modals) {
-            let item = |glyph, text: &str, key, ev| Item { look: Look::Row, glyph, text: tr(text).into(), key, on: false, ev };
-            let cmd = |glyph, text: &str, key, c| Item { look: Look::Row, glyph, text: tr(text).into(), key, on: false, ev: Some(Ev::Cmd(c)) };
-            let sep = || Item { look: Look::Row, glyph: "", text: String::new(), key: "", on: false, ev: None };
+            let item = |glyph, text: &str, key: &str, ev| Item { look: Look::Row, glyph, text: tr(text).into(), key: key.into(), on: false, ev };
+            // The shortcut shown is the one in use; `key` is for commands without a changeable one.
+            let cmd = |glyph, text: &str, key: &str, c| {
+                let own = keys::text(c);
+                item(glyph, text, if own.is_empty() { key } else { &own }, Some(Ev::Cmd(c)))
+            };
+            let sep = || Item { look: Look::Row, glyph: "", text: String::new(), key: String::new(), on: false, ev: None };
             match m {
                 Modal::MainMenu => {
-                    let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
-                    let info = trf("{} MB terpakai  ·  {} tab, {} tidur", &[&self.mem_total(), &self.tabs.len(), &asleep]);
                     let t = &self.tabs[self.active];
                     let zoom = t.view.as_ref().filter(|_| t.page == Page::Web).map(|v| v.zoom_now());
-                    let tile = |glyph, text: &str, c| Item { look: Look::Tile, ..cmd(glyph, text, "", c) };
+                    let slim = |glyph, text: &str, c| Item { look: Look::Slim, ..cmd(glyph, text, "", c) };
+                    let half = |glyph, text: &str, c| Item { look: Look::Half, ..cmd(glyph, text, "", c) };
                     let step = |glyph, text: &str, c| Item { look: Look::Zoom, ev: zoom.map(|_| Ev::Cmd(c)), ..item(glyph, text, "", None) };
-                    let v = vec![
-                        Item { look: Look::Banner, ..item("", &info, "", None) },
-                        tile("\u{E710}", "Tab baru", Cmd::NewTab),
-                        tile("\u{ECAD}", "Tab Kilat", Cmd::Burn),
-                        tile("\u{E727}", "Privat", Cmd::Private),
-                        tile("\u{E740}", "Layar penuh", Cmd::Fullscreen),
+                    let foot = |glyph, text: &str, ev| Item { look: Look::Foot, ..item(glyph, text, "", Some(ev)) };
+                    let mut v = vec![
+                        slim("\u{E710}", "Tab baru", Cmd::NewTab),
+                        slim("\u{E727}", "Jendela privat", Cmd::Private),
+                        slim("\u{ECAD}", "Tab Bara", Cmd::Burn),
+                        slim("\u{E7A7}", "Buka lagi tab tertutup", Cmd::Reopen),
+                        sep(),
                         step("\u{E738}", "", Cmd::ZoomOut),
                         step("", &format!("{:.0}%", zoom.unwrap_or(1.0) * 100.0), Cmd::ZoomReset),
                         step("\u{E710}", "", Cmd::ZoomIn),
-                        cmd("\u{E81C}", "Riwayat", "Ctrl+H", Cmd::History),
-                        cmd("\u{E734}", "Bookmark", "Ctrl+Shift+O", Cmd::Bookmarks),
-                        cmd("\u{E896}", "Unduhan", "Ctrl+J", Cmd::Downloads),
-                        cmd("\u{EA86}", "Ekstensi", "", Cmd::Extensions),
-                        cmd("\u{E7A7}", "Buka lagi tab tertutup", "Ctrl+Shift+T", Cmd::Reopen),
-                        cmd("\u{E8A7}", "Video di jendela kecil", "Alt+P", Cmd::Pip),
-                        cmd("\u{E736}", "Mode Baca", "", Cmd::Reader),
-                        cmd("\u{F2B7}", if t.translated { "Tampilkan halaman asli" } else { "Terjemahkan halaman" }, "Alt+T", Cmd::Translate),
-                        cmd("\u{E714}", "Unduh media", "", Cmd::Media),
-                        cmd("\u{E749}", "Cetak", "Ctrl+P", Cmd::Print),
+                        Item { look: Look::Zoom, ..item("\u{E740}", "", "", Some(Ev::Cmd(Cmd::Fullscreen))) },
+                        half("\u{F2B7}", if t.translated { "Tampilkan halaman asli" } else { "Terjemahkan" }, Cmd::Translate),
+                        half("\u{E736}", "Mode Baca", Cmd::Reader),
+                        half("\u{E8A7}", "Jendela kecil", Cmd::Pip),
+                        half("\u{E714}", "Unduh media", Cmd::Media),
+                        half("\u{E74E}", "Simpan", Cmd::SavePage),
+                        Item { key: "Ctrl+P".into(), ..half("\u{E749}", "Cetak", Cmd::Print) },
                         sep(),
-                        cmd("\u{E950}", "Pemakaian memori", "", Cmd::Memory),
-                        item("\u{E771}", "Tema", "", Some(Ev::Section(0))),
-                        cmd("\u{E713}", "Pengaturan", "", Cmd::Settings),
-                        item("\u{E77B}", "Profil", "", Some(Ev::ProfileMenu)),
-                        cmd("\u{E7E8}", "Keluar", "", Cmd::Quit),
+                        half("\u{E81C}", "Riwayat", Cmd::History),
+                        half("\u{E734}", "Bookmark", Cmd::Bookmarks),
+                        half("\u{E896}", "Unduhan", Cmd::Downloads),
+                        half("\u{EA86}", "Ekstensi", Cmd::Extensions),
+                        foot("\u{ECAD}", &format!("{} MB", self.mem_total()), Ev::Cmd(Cmd::Memory)),
+                        foot("\u{E771}", "Tema", Ev::Section(LOOK)),
+                        foot("\u{E77B}", "Profil", Ev::ProfileMenu),
+                        foot("\u{E713}", "Pengaturan", Ev::Cmd(Cmd::Settings)),
+                        foot("\u{E7E8}", "Keluar", Ev::Cmd(Cmd::Quit)),
                     ];
-                    self.open_menu(v, 324, 1, Some(Hit::Menu));
+                    self.widen(&mut v, 318);
+                    self.open_menu(v, 318, 1, Some(Hit::Menu));
                 }
                 Modal::ProfileMenu => {
                     let cur = self.current_profile();
-                    let row = |name: String, on: bool, ev| Item { look: Look::Row, glyph: "\u{E77B}", text: name, key: "", on, ev: Some(ev) };
+                    let row = |name: String, on: bool, ev| Item { look: Look::Row, glyph: "\u{E77B}", text: name, key: String::new(), on, ev: Some(ev) };
                     let mut v = vec![
                         Item { look: Look::Banner, ..item("", "Tiap profil punya bookmark, riwayat, dan akun sendiri", "", None) },
                         row(tr("Utama").to_string(), cur == "default", Ev::SwitchProfile("default".into())),
@@ -2058,9 +2483,15 @@ impl App {
                         sep(),
                         item("\u{E708}", &if n > 0 { trf("Padamkan {} tab lain", &[&n]) } else { "Padamkan tab lain".into() }, "", Some(Ev::Douse)),
                         cmd("\u{E950}", "Rincian memori", "", Cmd::Memory),
-                        item("\u{E713}", "Atur batas memori", "", Some(Ev::Section(2))),
+                        item("\u{E713}", "Atur batas memori", "", Some(Ev::Section(SPEED))),
                     ];
                     self.open_menu(v, 280, 2, Some(Hit::Meter));
+                }
+                Modal::PageMenu(id, m) => {
+                    let v = self.page_menu(id, m.ask, m.items, m.at, &m.link, &m.text);
+                    self.pop_closed = None;
+                    self.menu_at = Some(m.at);
+                    self.open_menu(v, 310, 9, None);
                 }
                 Modal::TabMenu(id, muted) => {
                     let mut v = vec![
@@ -2079,18 +2510,38 @@ impl App {
                     if let Some(u) = site.map(|t| t.url.clone()).filter(|u| store::site_of(u).is_some()) {
                         v.push(Item { on: store::on_site(&self.set.awake, &u), ..item("\u{E706}", "Jangan tidurkan situs ini", "", Some(Ev::Awake(u))) });
                     }
+                    let site = self.index(id).and_then(|i| crate::note::origin(&self.tabs[i].url)).map(String::from);
+                    if let Some(o) = site.filter(|o| self.set.notes.contains(o)) {
+                        v.push(Item { on: true, ..item("\u{EA8F}", "Notifikasi situs ini", "", Some(Ev::NoteForget(o))) });
+                    }
                     v.push(item("\u{E790}", "Grup warna", "", Some(Ev::GroupMenu(id))));
                     v.push(sep());
-                    v.push(item("\u{E711}", "Tutup tab", "Ctrl+W", Some(Ev::CloseTab(id))));
+                    v.push(item("\u{E711}", "Tutup tab", &keys::text(Cmd::CloseTab), Some(Ev::CloseTab(id))));
                     v.push(item("\u{E8BB}", "Tutup tab lainnya", "", Some(Ev::CloseOthers(id))));
-                    self.open_menu(v, 260, 3, None);
+                    for after in [false, true] {
+                        if !self.beside(id, after).is_empty() {
+                            // In a right-to-left window the next tab is on the left.
+                            let text = match (self.set.side_tabs, after != lang::rtl()) {
+                                (true, _) if after => "Tutup tab di bawahnya",
+                                (true, _) => "Tutup tab di atasnya",
+                                (_, true) => "Tutup tab di sebelah kanan",
+                                (_, false) => "Tutup tab di sebelah kiri",
+                            };
+                            v.push(item("\u{E8BB}", text, "", Some(Ev::CloseSide(id, after))));
+                        }
+                    }
+                    if !self.closed.is_empty() {
+                        v.push(sep());
+                        v.push(cmd("\u{E7A7}", "Buka lagi tab tertutup", "Ctrl+Shift+T", Cmd::Reopen));
+                    }
+                    self.open_menu(v, 300, 3, None);
                 }
                 Modal::GroupMenu(id) => {
                     let cur = self.index(id).map_or(0, |i| self.tabs[i].group);
                     let mut v = vec![item("\u{E710}", "Grup baru", "", Some(Ev::NewGroup(id)))];
                     for (gi, grp) in self.groups.iter().enumerate() {
                         let gid = gi as u8 + 1;
-                        v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: grp.name.clone(), key: "", on: cur == gid, ev: Some(Ev::Group(id, gid)) });
+                        v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: grp.name.clone(), key: String::new(), on: cur == gid, ev: Some(Ev::Group(id, gid)) });
                     }
                     if cur != 0 {
                         let collapsed = self.groups.get(cur as usize - 1).is_some_and(|g| g.collapsed);
@@ -2100,7 +2551,7 @@ impl App {
                         v.push(item(if collapsed { "\u{E710}" } else { "\u{E738}" }, if collapsed { "Buka grup" } else { "Lipat grup" }, "", Some(Ev::Collapse(cur))));
                         for (n, name) in ["Merah", "Oranye", "Kuning", "Hijau", "Biru", "Ungu"].iter().enumerate() {
                             let c = n as u8 + 1;
-                            v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: tr(name).to_string(), key: "", on: color == c, ev: Some(Ev::Recolor(cur, c)) });
+                            v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: tr(name).to_string(), key: String::new(), on: color == c, ev: Some(Ev::Recolor(cur, c)) });
                         }
                         v.push(sep());
                         v.push(item("\u{E711}", "Keluarkan dari grup", "", Some(Ev::Group(id, 0))));
@@ -2123,7 +2574,7 @@ impl App {
                     let mut names: Vec<&String> = self.marks.iter().map(|m| &m.folder).filter(|f| !f.is_empty()).collect();
                     names.sort();
                     names.dedup();
-                    let row = |glyph, text: String, on, ev| Item { look: Look::Row, glyph, text, key: "", on, ev: Some(ev) };
+                    let row = |glyph, text: String, on, ev| Item { look: Look::Row, glyph, text, key: String::new(), on, ev: Some(ev) };
                     let mut v: Vec<Item> = names.into_iter().take(FOLDER_SHOW).map(|f| row("\u{E8B7}", f.clone(), *f == here, Ev::MoveMark(i, f.clone()))).collect();
                     if !v.is_empty() {
                         v.push(sep());
@@ -2137,7 +2588,7 @@ impl App {
                 Modal::FolderList(i) => {
                     let Some(f) = self.marks.get(i).map(|m| m.folder.clone()) else { continue };
                     let all: Vec<&Bookmark> = self.marks.iter().filter(|m| m.folder == f).collect();
-                    let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: "", on: false, ev: Some(ev) };
+                    let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: String::new(), on: false, ev: Some(ev) };
                     let mut v: Vec<Item> = all.iter().take(FOLDER_SHOW).map(|m| row("", m.title.clone(), Ev::OpenMark(m.url.clone()))).collect();
                     v.push(sep());
                     v.push(row("\u{E8B7}", trf("Lihat semua ({})", &[&all.len()]), Ev::MarkDir(f.clone())));
@@ -2146,7 +2597,7 @@ impl App {
                 Modal::MoreMarks(n) => {
                     // As many as fit on the screen; the rest is on the Bookmarks page.
                     let room = (unsafe { GetSystemMetrics(SM_CYFULLSCREEN) } / self.s(38) - 4).clamp(5, 18) as usize;
-                    let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: "", on: false, ev: Some(ev) };
+                    let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: String::new(), on: false, ev: Some(ev) };
                     let mut v: Vec<Item> = entries(&self.marks, "").into_iter().skip(n).take(room).filter_map(|e| match e {
                         Entry::Mark(i) => Some(row("", self.marks[i].title.clone(), Ev::OpenMark(self.marks[i].url.clone()))),
                         Entry::Folder(i, _) => Some(row("\u{E8B7}", self.marks[i].folder.clone(), Ev::MarkDir(self.marks[i].folder.clone()))),
@@ -2167,6 +2618,11 @@ impl App {
                     ];
                     self.open_menu(v, 270, 11, None);
                 }
+                Modal::AskNotes(ask, o) => {
+                    let host = o.split("://").nth(1).unwrap_or(&o).to_string();
+                    self.open_ask(trf("Izinkan {} mengirim notifikasi Windows? Tabnya tidak akan ditidurkan supaya pesan tetap masuk.", &[&host]), "Izinkan", Some(Ev::NoteAllow(ask, o)), true)
+                }
+                Modal::NotesOff => self.open_ask("Notifikasi sedang dimatikan di Windows, jadi pesan dari situs belum akan muncul. Buka pengaturan Windows untuk menyalakannya?".into(), "Buka", Some(Ev::WinNotes), true),
                 Modal::AskFolder(f) => {
                     let n = self.marks.iter().filter(|m| m.folder == f).count();
                     self.open_ask(trf("Hapus folder {} beserta {} bookmark di dalamnya? Tindakan ini tidak bisa dibatalkan.", &[&f, &n]), "Hapus", Some(Ev::FolderDel(f)), true)
@@ -2178,12 +2634,13 @@ impl App {
                         .enumerate()
                         .map(|(i, n)| {
                             let w = format!("tema:{i}");
-                            Item { look: Look::Row, glyph: "\u{E91B}", text: tr(n).to_string(), key: "", on: cur == w, ev: Some(Ev::Wallpaper(w)) }
+                            Item { look: Look::Row, glyph: "\u{E91B}", text: tr(n).to_string(), key: String::new(), on: cur == w, ev: Some(Ev::Wallpaper(w)) }
                         })
                         .collect();
+                    v.push(Item { look: Look::Row, glyph: "\u{E91B}", text: tr("Polos").into(), key: String::new(), on: cur == PLAIN, ev: Some(Ev::Wallpaper(PLAIN.into())) });
                     v.push(sep());
-                    v.push(Item { look: Look::Row, glyph: "\u{E8B9}", text: tr("Pilih gambar sendiri").into(), key: "", on: cur.starts_with("file:"), ev: Some(Ev::PickImage) });
-                    v.push(item("\u{E713}", "Pengaturan tampilan", "", Some(Ev::Section(0))));
+                    v.push(Item { look: Look::Row, glyph: "\u{E8B9}", text: tr("Pilih gambar sendiri").into(), key: String::new(), on: cur.starts_with("file:"), ev: Some(Ev::PickImage) });
+                    v.push(item("\u{E713}", "Pengaturan tampilan", "", Some(Ev::Section(LOOK))));
                     self.open_menu(v, 250, 5, Some(Hit::Wall));
                 }
                 Modal::ImportMenu => {
@@ -2215,7 +2672,7 @@ impl App {
                     self.open_menu(v, 240, 8, None);
                 }
                 Modal::ExtMenu => {
-                    let mut v: Vec<Item> = self.ext_items().into_iter().map(|(id, name, on)| Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: if on { "" } else { tr("Nonaktif") }, on: false, ev: Some(Ev::Ext(ExtEv::Open(id))) }).collect();
+                    let mut v: Vec<Item> = self.ext_items().into_iter().map(|(id, name, on)| Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: if on { "" } else { tr("Nonaktif") }.into(), on: false, ev: Some(Ev::Ext(ExtEv::Open(id))) }).collect();
                     v.push(sep());
                     v.push(item("\u{E8E5}", "Muat dari berkas .crx", "", Some(Ev::LoadCrx)));
                     v.push(item("\u{E8B7}", "Muat dari folder", "", Some(Ev::LoadFolder)));
@@ -2247,7 +2704,7 @@ impl App {
                     let (mut a, mut b) = (0u32, 0u32);
                     unsafe { SendMessageW(self.edit, 0x00B0 /* EM_GETSEL */, Some(WPARAM(&mut a as *mut _ as usize)), Some(LPARAM(&mut b as *mut _ as isize))) };
                     let clip = crate::clip_has_text();
-                    let act = |glyph, text: &str, key, m: u32, on: bool| item(glyph, text, key, on.then_some(Ev::EditDo(m)));
+                    let act = |glyph, text: &str, key: &str, m: u32, on: bool| item(glyph, text, key, on.then_some(Ev::EditDo(m)));
                     let v = vec![
                         act("\u{E8C6}", "Potong", "Ctrl+X", WM_CUT, a != b),
                         act("\u{E8C8}", "Salin", "Ctrl+C", WM_COPY, a != b),
@@ -2263,11 +2720,11 @@ impl App {
                     let mut v = vec![if t.translating {
                         item("\u{E711}", "Menerjemahkan… klik untuk batal", "", Some(Ev::TrRestore))
                     } else if t.translated {
-                        item("\u{E72C}", "Tampilkan halaman asli", "Alt+T", Some(Ev::TrRestore))
+                        item("\u{E72C}", "Tampilkan halaman asli", &keys::text(Cmd::Translate), Some(Ev::TrRestore))
                     } else {
-                        item("\u{F2B7}", "Terjemahkan halaman", "Alt+T", Some(Ev::TrPage))
+                        item("\u{F2B7}", "Terjemahkan halaman", &keys::text(Cmd::Translate), Some(Ev::TrPage))
                     }];
-                    let row = |glyph, text: &str, on, ev| Item { look: Look::Row, glyph, text: tr(text).into(), key: "", on, ev };
+                    let row = |glyph, text: &str, on, ev| Item { look: Look::Row, glyph, text: tr(text).into(), key: String::new(), on, ev };
                     v.push(row("\u{E8AC}", "Terjemahan cepat saat memilih teks", self.set.tr_quick, Some(Ev::TrQuick)));
                     v.push(sep());
                     v.push(row("", "Bahasa tujuan", false, None));
@@ -2278,7 +2735,7 @@ impl App {
                     self.open_menu(v, 300, 13, Some(Hit::Translate));
                 }
                 Modal::MediaMenu => {
-                    let row = |glyph, text, key, ev| Item { look: Look::Row, glyph, text, key, on: false, ev };
+                    let row = |glyph, text, key: &str, ev| Item { look: Look::Row, glyph, text, key: key.into(), on: false, ev };
                     let mut v = vec![row("\u{E714}", tr("Media di halaman ini").into(), "", None), sep()];
                     // As many as fit on a small screen; the best ones come first.
                     for m in self.tabs[self.active].media.iter().take(14) {
@@ -2292,7 +2749,7 @@ impl App {
                 }
                 Modal::ExtOne(i) => {
                     if let Some((id, name, on, pinned)) = self.ext_at(i) {
-                        let mut v = vec![Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: "", on: false, ev: None }];
+                        let mut v = vec![Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: String::new(), on: false, ev: None }];
                         v.push(sep());
                         if on {
                             v.push(item("\u{E8A7}", "Buka", "", Some(Ev::Ext(ExtEv::Open(id.clone())))));
@@ -2348,7 +2805,7 @@ impl App {
                     self.open_ask("Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.".into(), "Hapus", Some(Ev::ClearHistory), true)
                 }
                 Modal::ConfirmClearData => self.open_ask(
-                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Kiosy Browser.".into(),
+                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Madify.".into(),
                     "Hapus",
                     Some(Ev::ClearData),
                     true,
@@ -2356,6 +2813,91 @@ impl App {
                 other => self.modals.push(other),
             }
         }
+    }
+
+    /// The page's right-click menu: the engine's entries with Madify's icons, plus Madify's own.
+    fn page_menu(&self, id: u64, ask: Rc<engine::PageAsk>, items: Vec<engine::PageItem>, at: POINT, link: &str, text: &str) -> Vec<Item> {
+        let row = |glyph, text: String, key: &str, ev| Item { look: Look::Row, glyph, text, key: key.into(), on: false, ev };
+        let mut v = Vec::new();
+        if id != 0 && !text.is_empty() {
+            let mut short: String = text.chars().take(24).collect();
+            if text.chars().count() > 24 {
+                short.push('…');
+            }
+            v.push(row("\u{E721}", trf("Cari “{}” di web", &[&short]), "", Some(Ev::Search(id, text.chars().take(500).collect()))));
+            // The translator only runs on websites.
+            if self.tabs[self.active].url.starts_with("http") && text.chars().any(char::is_alphabetic) {
+                // A longer text is cut off, and the dots show it.
+                let max = crate::translate::QUICK_MAX_CHARS;
+                let part = if text.chars().count() > max { text.chars().take(max - 1).chain(['…']).collect() } else { text.to_string() };
+                let mut p = at;
+                let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
+                let p = POINT { x: p.x - self.content.left, y: p.y - self.content.top };
+                v.push(row("\u{F2B7}", tr("Terjemahkan teks yang dipilih").into(), "", Some(Ev::TrText(id, part, p))));
+            }
+        }
+        if id != 0 && link.starts_with("http") {
+            v.push(row("\u{E8A7}", tr("Buka di tab baru").into(), "", Some(Ev::OpenTab(id, link.into()))));
+            v.push(row("\u{E7C4}", tr("Buka tautan di tab latar belakang").into(), "", Some(Ev::OpenBack(id, link.into()))));
+        }
+        for i in items {
+            // A new window is a tab in Madify, and that entry is already there.
+            if i.name == "openLinkInNewWindow" && link.starts_with("http") {
+                continue;
+            }
+            if i.label.is_empty() {
+                if v.last().is_some_and(|l| !l.text.is_empty()) {
+                    v.push(row("", String::new(), "", None));
+                }
+                continue;
+            }
+            let (glyph, key, own) = page_look(&i.name);
+            let key = match i.name.as_str() {
+                "back" => keys::text(Cmd::Back),
+                "forward" => keys::text(Cmd::Forward),
+                "reload" => keys::text(Cmd::Reload),
+                "saveAs" => keys::text(Cmd::SavePage),
+                _ => key.into(),
+            };
+            let text = if own.is_empty() { i.label } else { tr(own).to_string() };
+            let mut it = if i.more.is_empty() {
+                Item { on: i.on, ..row(glyph, text, &key, Some(Ev::PagePick(ask.clone(), i.id))) }
+            } else {
+                let m = engine::PageMenu { ask: ask.clone(), items: i.more, at, link: String::new(), text: String::new() };
+                row(glyph, text, if lang::rtl() { "‹" } else { "›" }, Some(Ev::PageMore(m)))
+            };
+            if !i.live {
+                (it.look, it.ev) = (Look::Off, None);
+            }
+            v.push(it);
+        }
+        while v.last().is_some_and(|l| l.text.is_empty()) {
+            v.pop();
+        }
+        v
+    }
+
+    /// Names too long for half a row, as in some languages, get a whole row, together with their neighbor.
+    fn widen(&self, v: &mut [Item], width: i32) {
+        let room = (self.s(width) - self.s(12)) / 2 - self.s(47);
+        let dc = unsafe { GetDC(Some(self.hwnd)) };
+        {
+            let c = Canvas::measure(dc);
+            let mut i = 0;
+            while i < v.len() {
+                if v[i].look != Look::Half {
+                    i += 1;
+                    continue;
+                }
+                let n = 1 + v.get(i + 1).is_some_and(|x| x.look == Look::Half) as usize;
+                let pair = &mut v[i..i + n];
+                if pair.iter().any(|x| c.text_width(&x.text, &self.fonts.ui) > room) {
+                    pair.iter_mut().for_each(|x| x.look = Look::Slim);
+                }
+                i += n;
+            }
+        }
+        unsafe { ReleaseDC(Some(self.hwnd), dc) };
     }
 
     fn open_menu(&mut self, v: Vec<Item>, width: i32, tag: u8, anchor: Option<Hit>) {
@@ -2388,7 +2930,10 @@ impl App {
                     let _ = ClientToScreen(self.hwnd, &mut p);
                 }
                 None => {
-                    let _ = GetCursorPos(&mut p);
+                    match self.menu_at.take() {
+                        Some(at) => p = at,
+                        None => _ = GetCursorPos(&mut p),
+                    }
                     // Right-click menus open in the reading direction.
                     if lang::rtl() {
                         p.x -= w;
@@ -2419,17 +2964,24 @@ impl App {
             let at = (i - first) as i32;
             let (r, h) = match it.look {
                 Look::Row if it.text.is_empty() => (rect(s(6), y, w - s(12), s(11)), s(11)),
-                Look::Row => (rect(s(6), y, w - s(12), s(38)), s(38)),
+                Look::Row | Look::Off => (rect(s(6), y, w - s(12), s(38)), s(38)),
                 Look::Banner => (rect(s(6), y, w - s(12), s(66)), s(74)),
-                Look::Tile => {
-                    let cw = (w - s(12) - (n - 1) * s(6)) / n;
-                    (rect(s(6) + at * (cw + s(6)), y, cw, s(70)), s(78))
+                Look::Slim => (rect(s(6), y, w - s(12), s(32)), s(32)),
+                Look::Half => {
+                    let cw = (w - s(12)) / 2;
+                    (rect(s(6) + at % 2 * cw, y, cw, s(32)), s(32))
                 }
                 // the word "Zoom" on the left, the buttons on the right
-                Look::Zoom => (rect(w - s(18) - (n - at) * s(54), y + s(7), s(52), s(30)), s(50)),
+                Look::Zoom => {
+                    let wide = |j: usize| if v[j].text.is_empty() { s(36) } else { s(52) };
+                    let after: i32 = (i..first + n as usize).map(wide).sum();
+                    (rect(w - s(8) - after, y + s(2), wide(i), s(30)), s(36))
+                }
+                Look::Foot if at == 0 => (rect(s(6), y + s(11), w - s(12) - (n - 1) * s(36), s(32)), s(43)),
+                Look::Foot => (rect(w - s(6) - (n - at) * s(36), y + s(11), s(36), s(32)), s(43)),
             };
             out.push(r);
-            if at == n - 1 || it.look == Look::Row {
+            if at == n - 1 || matches!(it.look, Look::Row | Look::Off | Look::Slim) || it.look == Look::Half && at % 2 == 1 {
                 y += h;
             }
         }
@@ -2471,7 +3023,7 @@ impl App {
         }
     }
 
-    /// Start Kiosy Browser for another profile (a separate window). The new instance creates its own folder.
+    /// Start Madify for another profile (a separate window). The new instance creates its own folder.
     pub(super) fn switch_profile(&self, name: &str) {
         if name == self.current_profile() {
             return;
@@ -2540,6 +3092,7 @@ impl App {
         // Dialogs with an EDIT box must not capture the mouse, so that the box can be clicked.
         let grab = !matches!(pop.kind, Kind::AddMark { .. } | Kind::Rename { .. });
         self.hide_suggest();
+        KEYS_WAIT.set(matches!(pop.kind, Kind::Keys { .. }));
         self.pop = Some(pop);
         POP_OPEN.set(true);
         unsafe {
@@ -2574,8 +3127,15 @@ impl App {
                 _ => {}
             }
             POP_OPEN.set(false);
+            KEYS_WAIT.set(false);
             self.pop_closed = Some((p.tag, Instant::now()));
             let _ = unsafe { ShowWindow(self.menu, SW_HIDE) };
+            // The page's own menu gives the keyboard back to the page, unless the user went to another program.
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+            if p.tag == 9 && (pid == 0 || pid == std::process::id()) {
+                post(Ev::Focus);
+            }
         }
     }
 
@@ -2583,6 +3143,44 @@ impl App {
         let s = |v: i32| self.s(v);
         let y = p.h - s(56);
         [rect(p.w - s(20) - s(120) - s(10) - s(110), y, s(110), s(38)), rect(p.w - s(20) - s(120), y, s(120), s(38))]
+    }
+
+    /// Cancel, Save, and "Restore defaults" on the left.
+    fn key_buttons(&self, p: &Pop) -> [RECT; 3] {
+        let [a, b] = self.ask_buttons(p);
+        [a, b, RECT { left: self.s(20), right: a.left - self.s(10), ..a }]
+    }
+
+    fn open_keys(&mut self, act: usize) {
+        let (w, h) = (self.s(470), self.s(206));
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
+        let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
+        self.show_pop(Pop { kind: Kind::Keys { act, chord: keys::now(act), note: String::new() }, sel: 1, tag: 0, w, h, small: None }, p);
+    }
+
+    /// A key pressed in the shortcut dialog, with the modifiers already held. False when the dialog should treat it
+    /// as an ordinary key (Tab, Enter, Esc).
+    fn key_caught(&mut self, vk: u16) -> bool {
+        let Some(Pop { kind: Kind::Keys { act, chord, note }, sel, .. }) = &mut self.pop else { return false };
+        let k = VIRTUAL_KEY(vk);
+        let new = keys::held(vk);
+        if k == VK_ESCAPE || new & (keys::CTRL | keys::ALT) == 0 && matches!(k, VK_RETURN | VK_SPACE | VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+            return false;
+        }
+        if matches!(k, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_PROCESSKEY) {
+            return true;
+        }
+        if !keys::allowed(new) {
+            *note = tr("Tidak bisa dipakai. Coba Ctrl atau Alt dengan satu huruf.").into();
+        } else if let Some(other) = keys::taken(*act, new) {
+            *note = trf("{} sudah dipakai untuk {}", &[&keys::names(new).join("+"), &tr(other.label)]);
+        } else {
+            (*chord, *sel) = (new, 1);
+            note.clear();
+        }
+        let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
+        true
     }
 
     /// Swap in the size of a shrunken menu; calling it again puts the normal size back.
@@ -2615,6 +3213,11 @@ impl App {
                 let b = self.ask_buttons(p);
                 (0..2).find(|i| hit(&b[*i as usize], x, y)).unwrap_or(-1)
             }
+            Kind::Keys { act, chord, .. } => {
+                let b = self.key_buttons(p);
+                let n = if *chord == keys::ACTS[*act].main { 2 } else { 3 };
+                (0..n).find(|i| hit(&b[*i as usize], x, y)).unwrap_or(-1)
+            }
         }
     }
 
@@ -2635,11 +3238,65 @@ impl App {
         }
     }
 
+    /// Save the search address from the dialog, and use it when it is new.
+    fn keep_search(&mut self, text: &str) {
+        let Some(u) = store::search_template(text) else {
+            if !text.trim().is_empty() {
+                self.modals.push(Modal::Msg("Alamat pencariannya belum lengkap. Tulis %s di tempat kata kunci, contohnya https://kagi.com/search?q=%s".into()));
+            }
+            return;
+        };
+        let old = self.search_for.take().filter(|i| *i < self.set.searches.len());
+        if let Some(i) = self.set.searches.iter().position(|x| *x == u) {
+            // Already on the list.
+            if old.is_none() {
+                self.set.search_own = self.set.searches[i].clone();
+            }
+        } else if let Some(i) = old {
+            let was = std::mem::replace(&mut self.set.searches[i], u.clone());
+            if was == self.set.search_own {
+                self.set.search_own = u;
+            }
+        } else if self.set.searches.len() < SEARCH_MAX {
+            self.set.searches.push(u.clone());
+            self.set.search_own = u;
+        }
+        self.save_settings();
+    }
+
     fn pop_choose(&mut self, at: i32) {
-        // Zoom buttons can be clicked repeatedly: the menu stays open.
+        if let Some(Pop { kind: Kind::Keys { act, chord, note }, .. }) = &mut self.pop {
+            let (i, new) = (*act, *chord);
+            if at == 2 {
+                let main = keys::ACTS[i].main;
+                if let Some(other) = keys::taken(i, main) {
+                    *note = trf("{} sudah dipakai untuk {}", &[&keys::names(main).join("+"), &tr(other.label)]);
+                } else {
+                    *chord = main;
+                    note.clear();
+                }
+                self.pop.as_mut().unwrap().sel = 1;
+                let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
+                return;
+            }
+            if at == 1 {
+                self.set.keys = keys::choose(i, new);
+                self.save_settings();
+            }
+            self.close_pop();
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+            return;
+        }
+        // Zoom buttons can be clicked repeatedly: the menu stays open. Full screen sits beside them but closes it.
         if let Some(Kind::Menu(v)) = self.pop.as_ref().map(|p| &p.kind) {
             if let Some(Item { look: Look::Zoom, ev: Some(Ev::Cmd(c)), .. }) = v.get(at as usize) {
                 let c = *c;
+                if c == Cmd::Fullscreen {
+                    self.close_pop();
+                    self.pop_closed = None;
+                    post(Ev::Cmd(c));
+                    return;
+                }
                 self.command(c);
                 let t = &self.tabs[self.active];
                 let z = t.view.as_ref().map_or(1.0, |v| v.zoom_now());
@@ -2681,7 +3338,7 @@ impl App {
             if at == 1 {
                 let (name, addr) = (win_text(te), win_text(ue));
                 if !addr.trim().is_empty() {
-                    let u = store::resolve(addr.trim(), self.set.engine);
+                    let u = store::resolve(addr.trim(), self.set.search_base());
                     let title = if name.trim().is_empty() { host_of(&u).to_string() } else { name.trim().to_string() };
                     if !self.marks.iter().any(|m| m.url == u) {
                         if let Some(bytes) = self.fav_bytes.get(host_of(&u)) {
@@ -2713,6 +3370,8 @@ impl App {
                     }
                     self.keep_awake(&name);
                     self.save_settings();
+                } else if g == SEARCH_NEW {
+                    self.keep_search(&name);
                 } else if g == MARK_NAME {
                     let name: String = name.trim().chars().take(200).collect();
                     if let (Some(m), false) = (self.marks.get_mut(self.mark_for), name.is_empty()) {
@@ -2749,6 +3408,9 @@ impl App {
             Some(Kind::Ask(_, _, ev, _)) if at == 1 => ev.take(),
             _ => None,
         };
+        if let (Some(p), Some(Ev::PageMore(_))) = (&mut self.pop, &ev) {
+            p.tag = 0; // another menu follows: the page must not take the keyboard back in between
+        }
         self.close_pop();
         self.pop_closed = None;
         if let Some(ev) = ev {
@@ -2756,7 +3418,28 @@ impl App {
         }
     }
 
+    /// The entry of the main menu one line below or above the selected one, as close to its column as possible.
+    /// Past the last line it goes on at the other end.
+    fn pop_beside(&self, down: bool) -> i32 {
+        let Some(Pop { kind: Kind::Menu(v), sel, w, .. }) = &self.pop else { return -1 };
+        let rs = self.menu_rects(v, *w);
+        let Some(from) = rs.get(*sel as usize) else { return -1 };
+        let live = || (0..v.len()).filter(|i| v[*i].ev.is_some());
+        let line = |i: usize| (rs[i].top + rs[i].bottom) / 2;
+        let here = (from.top + from.bottom) / 2;
+        let next = if down {
+            live().map(line).filter(|y| *y > here + 4).min().or_else(|| live().map(line).min())
+        } else {
+            live().map(line).filter(|y| *y < here - 4).max().or_else(|| live().map(line).max())
+        };
+        let Some(y) = next else { return *sel };
+        live().filter(|i| (line(*i) - y).abs() <= 4).min_by_key(|i| (rs[*i].left - from.left).abs()).map_or(*sel, |i| i as i32)
+    }
+
     pub(super) fn pop_key(&mut self, vk: u16) {
+        if self.key_caught(vk) {
+            return;
+        }
         let Some(p) = &mut self.pop else { return };
         match VIRTUAL_KEY(vk) {
             VK_ESCAPE => return self.close_pop(),
@@ -2767,10 +3450,20 @@ impl App {
                 }
                 return;
             }
+            VK_DOWN | VK_UP if p.tag == 1 && p.sel >= 0 => {
+                let at = self.pop_beside(VIRTUAL_KEY(vk) == VK_DOWN);
+                self.pop.as_mut().unwrap().sel = at;
+            }
             VK_DOWN | VK_UP | VK_LEFT | VK_RIGHT | VK_TAB => match &p.kind {
                 Kind::Menu(v) => {
                     let n = v.len() as i32;
-                    let d = if VIRTUAL_KEY(vk) == VK_UP { -1 } else { 1 };
+                    let back = match VIRTUAL_KEY(vk) {
+                        VK_LEFT => !lang::rtl(),
+                        VK_RIGHT => lang::rtl(),
+                        VK_TAB => unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 },
+                        k => k == VK_UP,
+                    };
+                    let d = if back { -1 } else { 1 };
                     let mut i = if p.sel < 0 && d < 0 { n } else { p.sel };
                     for _ in 0..n {
                         i = (i + d).rem_euclid(n);
@@ -2782,6 +3475,10 @@ impl App {
                 }
                 Kind::Ask(.., cancel) => p.sel = if *cancel { 1 - p.sel.clamp(0, 1) } else { 1 },
                 Kind::AddMark { .. } | Kind::Rename { .. } => p.sel = 1 - p.sel.clamp(0, 1),
+                Kind::Keys { act, chord, .. } => {
+                    let n = if *chord == keys::ACTS[*act].main { 2 } else { 3 };
+                    p.sel = (p.sel + 1).rem_euclid(n);
+                }
             },
             _ => return,
         }
@@ -2805,12 +3502,9 @@ impl App {
         match &p.kind {
             Kind::Menu(v) => {
                 let rs = self.menu_rects(v, p.w);
-                let main = p.tag == 1;
                 for (i, it) in v.iter().enumerate() {
                     let r = rs[i];
                     let on = p.sel == i as i32;
-                    // Main menu: every icon has its own color, unless the user prefers one color.
-                    let (ta, tb) = if self.set.plain_icons { (ga & 0xffffff, gb & 0xffffff) } else { (THEMES[(i + 5) % THEMES.len()].1, THEMES[(i + 5) % THEMES.len()].2) };
                     match it.look {
                         Look::Banner => {
                             c.round2(&r, s(14), ga, gb);
@@ -2822,37 +3516,67 @@ impl App {
                                 c.round(&rect(r.left + s(12), r.top + s(11), s(44), s(44)), s(14), 0xf01a1522);
                                 c.logo(r.left + s(19), r.top + s(18), s(30));
                             }
-                            let who = self.account.as_ref().map_or("Kiosy Browser", |a| &a.name);
+                            let who = self.account.as_ref().map_or("Madify", |a| &a.name);
                             c.text(who, &rect(r.left + s(68), r.top + s(10), s(200), s(26)), &self.fonts.title, 0xffffff, LEFT);
                             c.text(&it.text, &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) }, &self.fonts.small, 0xffffff, LEFT);
                             continue;
                         }
-                        Look::Tile => {
-                            c.round(&r, s(13), op(if on { k.hover } else { lerp(k.field, k.hover, 0.45) }));
+                        Look::Slim | Look::Half => {
                             if on {
-                                c.ring(&r, s(13), s(2), ga, gb);
+                                c.round(&r, s(9), op(k.hover));
                             }
-                            let m = (r.left + r.right) / 2;
-                            let d = rect(m - s(16), r.top + s(9), s(32), s(32));
-                            c.round2(&d, s(11), op(ta), op(tb));
-                            c.text(it.glyph, &d, &self.fonts.icon, 0xffffff, CENTER);
-                            c.text(&it.text, &rect(r.left, r.top + s(45), r.right - r.left, s(20)), &self.fonts.small, k.text, CENTER);
+                            c.text(it.glyph, &rect(r.left + s(8), r.top, s(24), s(32)), &self.fonts.icon, if on { self.ac() } else { k.dim }, CENTER);
+                            let key = if it.look == Look::Slim { it.key.as_str() } else { "" };
+                            let kw = if key.is_empty() { s(4) } else { c.text_width(key, &self.fonts.small) + s(18) };
+                            c.text(&it.text, &RECT { left: r.left + s(41), right: r.right - kw, ..r }, &self.fonts.ui, k.text, LEFT);
+                            c.text(key, &RECT { right: r.right - s(10), ..r }, &self.fonts.small, k.dim, RIGHT);
                             continue;
                         }
                         Look::Zoom => {
-                            if !it.text.is_empty() {
-                                c.text(tr("Zoom"), &rect(s(18), r.top, s(100), s(30)), &self.fonts.semi, k.text, LEFT);
+                            if v[i - 1].look != Look::Zoom {
+                                let end = (i..v.len()).take_while(|j| v[*j].look == Look::Zoom).last().unwrap_or(i);
+                                c.round(&RECT { right: rs[end].right, ..r }, s(9), op(lerp(k.field, k.hover, 0.45)));
+                                c.fill(&rect(rs[end].left, r.top, 1, r.bottom - r.top), k.hover);
+                                c.text("\u{E8A3}", &rect(s(14), r.top, s(24), s(30)), &self.fonts.icon, k.dim, CENTER);
+                                c.text(tr("Zoom"), &rect(s(47), r.top, r.left - s(53), s(30)), &self.fonts.ui, k.text, LEFT);
                             }
                             let live = it.ev.is_some();
-                            if it.text.is_empty() || on {
-                                c.round(&r, s(15), op(if on { k.hover } else { lerp(k.field, k.hover, 0.45) }));
+                            if on {
+                                c.round(&r, s(9), op(k.hover));
                             }
                             let fg = if !live { lerp(k.bar, k.dim, 0.5) } else if on { self.ac() } else { k.text };
                             if it.text.is_empty() {
                                 c.text(it.glyph, &r, &self.fonts.icon, fg, CENTER);
                             } else {
-                                c.text(&it.text, &r, &self.fonts.semi, fg, CENTER);
+                                c.text(&it.text, &r, &self.fonts.ui, fg, CENTER);
                             }
+                            continue;
+                        }
+                        Look::Foot => {
+                            if on {
+                                c.round(&r, s(9), op(k.hover));
+                            }
+                            if v[i - 1].look == Look::Foot {
+                                c.text(it.glyph, &r, &self.fonts.icon, if on { self.ac() } else { k.text }, CENTER);
+                                continue;
+                            }
+                            c.fill(&rect(0, r.top - s(6), p.w, 1), k.hover);
+                            // The selected icon's name, or the selected entry's shortcut, stands here for the moment.
+                            let sel = v.get(p.sel.max(0) as usize).filter(|_| p.sel >= 0);
+                            let (glyph, text, fg) = match sel {
+                                Some(x) if x.look == Look::Foot => (x.glyph, &x.text, self.ac()),
+                                Some(x) if x.look == Look::Half && !x.key.is_empty() => (x.glyph, &x.key, k.dim),
+                                _ => (it.glyph, &it.text, self.flame()),
+                            };
+                            c.text(glyph, &rect(r.left + s(8), r.top, s(24), s(32)), &self.fonts.icon, fg, CENTER);
+                            c.text(text, &RECT { left: r.left + s(41), ..r }, &self.fonts.ui, k.text, LEFT);
+                            continue;
+                        }
+                        Look::Off => {
+                            let fg = lerp(k.bar, k.dim, 0.5);
+                            c.text(it.glyph, &rect(r.left + s(7), r.top + s(5), s(28), s(28)), &self.fonts.icon, fg, CENTER);
+                            c.text(&it.text, &RECT { left: r.left + s(44), ..r }, &self.fonts.ui, fg, LEFT);
+                            c.text(&it.key, &RECT { right: r.right - s(12), ..r }, &self.fonts.small, fg, RIGHT);
                             continue;
                         }
                         Look::Row => {}
@@ -2878,19 +3602,14 @@ impl App {
                         c.round2(&r, s(10), 0x4c << 24 | ga & 0xffffff, 0x24 << 24 | gb & 0xffffff);
                     }
                     let g = rect(r.left + s(7), r.top + s(5), s(28), s(28));
-                    if main {
-                        let al = if on { 0xff } else { 0x38 } << 24;
-                        c.round2(&g, s(9), al | ta, al | tb);
-                    }
-                    let tint = lerp(ta, tb, if self.dark { 0.7 } else { 0.15 });
-                    let fg = if main { if on { 0xffffff } else { tint } } else if on || it.on { self.ac() } else { k.dim };
+                    let fg = if on || it.on { self.ac() } else { k.dim };
                     match &it.ev {
-                        Some(Ev::OpenMark(u)) => self.badge(&c, u, &it.text, g.left + s(5), g.top + s(5), s(18), self.icons.get(host_of(u))),
+                        Some(Ev::OpenMark(u)) => self.badge(&c, u, &it.text, g.left + s(5), g.top + s(5), s(18), self.logo(host_of(u)).as_ref()),
                         _ => c.text(it.glyph, &g, &self.fonts.icon, fg, CENTER),
                     }
-                    let kw = if it.key.is_empty() { s(12) } else { c.text_width(it.key, &self.fonts.small) + s(18) };
+                    let kw = if it.key.is_empty() { s(12) } else { c.text_width(&it.key, &self.fonts.small) + s(18) };
                     c.text(&it.text, &RECT { left: r.left + s(44), top: r.top, right: r.right - kw, bottom: r.bottom }, &self.fonts.ui, k.text, LEFT);
-                    c.text(it.key, &RECT { right: r.right - s(12), ..r }, &self.fonts.small, k.dim, RIGHT);
+                    c.text(&it.key, &RECT { right: r.right - s(12), ..r }, &self.fonts.small, k.dim, RIGHT);
                     if it.on {
                         c.text("\u{E73E}", &rect(r.right - s(34), r.top, s(22), s(38)), &self.fonts.icon, self.ac(), CENTER);
                     }
@@ -2900,6 +3619,7 @@ impl App {
                 let (head, label, ok) = match *group {
                     PROFILE_NEW => (tr("Profil baru"), tr("Nama profil"), tr("Buat")),
                     AWAKE_NEW => (tr("Situs yang tidak ditidurkan"), tr("Alamat situs, misalnya spotify.com"), tr("Tambah")),
+                    SEARCH_NEW => (tr("Mesin pencari sendiri"), tr("Alamat pencarian, dengan %s di tempat kata kunci"), tr("Simpan")),
                     MARK_NAME => (tr("Ganti nama bookmark"), tr("Nama"), tr("Simpan")),
                     FOLDER_NEW => (tr("Folder baru"), tr("Nama folder"), tr("Buat")),
                     FOLDER_NAME => (tr("Ganti nama folder"), tr("Nama folder"), tr("Simpan")),
@@ -2939,6 +3659,37 @@ impl App {
                         c.round(&b[i], s(19), op(k.hover));
                     }
                     c.text(tr(if i == 1 { "Simpan" } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
+                }
+            }
+            Kind::Keys { act, chord, note } => {
+                c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
+                c.text(tr(keys::ACTS[*act].label), &rect(s(20), s(14), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                let line = rect(s(22), s(42), p.w - s(44), s(20));
+                if note.is_empty() {
+                    c.text(tr("Tekan kombinasi tombol yang baru"), &line, &self.fonts.small, k.dim, LEFT);
+                } else {
+                    c.text("\u{E7BA}", &RECT { right: line.left + s(16), ..line }, &self.fonts.icon, 0xe0263c, CENTER);
+                    c.text(note, &RECT { left: line.left + s(24), ..line }, &self.fonts.small, k.text, LEFT);
+                }
+                let names = keys::names(*chord);
+                let wide: Vec<i32> = names.iter().map(|n| (c.text_width(n, &self.fonts.title) + s(28)).max(s(46))).collect();
+                let mut x = (p.w - wide.iter().sum::<i32>() - (wide.len() as i32 - 1) * s(8)) / 2;
+                for (name, w) in names.iter().zip(wide) {
+                    self.key_cap(&c, rect(x, s(82), w, s(42)), name, &self.fonts.title);
+                    x += w + s(8);
+                }
+                let b = self.key_buttons(p);
+                let n = if *chord == keys::ACTS[*act].main { 2 } else { 3 };
+                for (i, r) in b.iter().enumerate().take(n) {
+                    if p.sel == i as i32 {
+                        c.round2(&inset(r, -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
+                    }
+                    if i == 1 {
+                        c.round2(r, s(19), ga, gb);
+                    } else {
+                        c.round(r, s(19), op(k.hover));
+                    }
+                    c.text(tr(["Batal", "Simpan", "Kembalikan bawaan"][i]), r, &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
                 }
             }
             Kind::Ask(text, ok, ev, cancel) => {

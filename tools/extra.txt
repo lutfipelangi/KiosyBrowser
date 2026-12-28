@@ -1,0 +1,6 @@
+! Madify's own rules, in the same format as EasyList.
+! Google's "please allow ads" dialog
+||fundingchoicesmessages.google.com^$third-party
+##.fc-ab-root
+! Empty bar left behind by an ad
+kompas.com##.kcm__horizontal

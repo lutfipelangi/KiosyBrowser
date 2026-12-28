@@ -1,8 +1,9 @@
 //! The web engine: Windows' built-in WebView2, controlled through COM. Callbacks here never touch the application
 //! state directly; everything goes through `post`.
-use crate::app::{key_to_cmd, post, Ev, ExtEv};
+use crate::app::{key_to_cmd, post, Cmd, Ev, ExtEv};
 use crate::gfx::Image;
-use crate::store::{is_blocked, BLOCKED};
+use crate::keys;
+use crate::store::{host_of, is_ad_script, is_blocked, AD_SCRIPTS, BLOCKED};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::path::Path;
@@ -97,7 +98,7 @@ fn write_dns(root: &Path, url: &str) -> bool {
         std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     let Some(o) = v.as_object_mut() else { return false };
     o.insert("dns_over_https".into(), want);
-    let tmp = root.join("Local State.Kiosy Browser");
+    let tmp = root.join("Local State.madify");
     std::fs::create_dir_all(root).is_ok() && std::fs::write(&tmp, v.to_string()).is_ok() && std::fs::rename(&tmp, &file).is_ok()
 }
 
@@ -116,7 +117,7 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Kiosy Browser tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
@@ -141,7 +142,7 @@ pub fn create_env(dir: &Path, dns: &str, grab: &str, lean: bool, soft: bool) -> 
         // pages per tab for three minutes to keep RAM use low.
         // mse-*: at most 60 MB of already played video is kept, instead of 150 MB.
         let mut args = "--process-per-site --mse-video-buffer-size-limit-mb=60 --mse-audio-buffer-size-limit-mb=6 --disable-features=msWebOOUI,msPdfOOUI --enable-features=BackForwardCache,BackForwardCacheSize:cache_size/2/foreground_cache_size/2,BackForwardCacheTimeToLiveControl:time_to_live_seconds/180".to_string();
-        if let Ok(extra) = std::env::var("Kiosy Browser_ARGS") {
+        if let Ok(extra) = std::env::var("MADIFY_ARGS") {
             args = extra; // for comparing engine settings
         }
         // A size of 1 byte: nothing fits, so only the memory cache remains.
@@ -197,7 +198,11 @@ impl DlAsk {
     pub fn answer(self, to: Option<&Path>) {
         unsafe {
             let ok = match to {
-                Some(p) => self.args.SetResultFilePath(&HSTRING::from(p)).and_then(|_| dl_begin(self.tab, &self.op)),
+                Some(p) => {
+                    // When the engine refuses this location, it keeps its own: the usual download folder.
+                    let _ = self.args.SetResultFilePath(&HSTRING::from(p));
+                    dl_begin(self.tab, &self.op)
+                }
                 None => self.args.SetCancel(true),
             };
             if ok.is_err() {
@@ -246,8 +251,8 @@ fn devtools(web: &ICoreWebView2, session: &str, method: &str, args: serde_json::
 }
 
 /// Name of the function used by `assets/skrip.js`.
-const RUN: &str = "Kiosy BrowserJalan";
-const READY: &str = "https://Kiosy Browser.invalid/siap";
+const RUN: &str = "madifyJalan";
+const READY: &str = "https://madify.invalid/siap";
 
 fn bind_scripts(web: &ICoreWebView2, session: &str, names: &[String]) {
     for n in names {
@@ -261,39 +266,220 @@ fn watch_frames(web: &ICoreWebView2, session: &str) {
     devtools(web, session, "Target.setAutoAttach", args, |_| ());
 }
 
+/// Name of the function through which a site's background worker hands over its notifications.
+const TELL: &str = "madifyKabar";
+
+/// A site's background worker, reached through its DevTools session.
+#[derive(Clone)]
+pub struct Worker {
+    web: ICoreWebView2,
+    session: String,
+    pub origin: String,
+}
+
+impl Worker {
+    /// The user clicked or closed the notification `key`.
+    pub fn answer(&self, key: &str, clicked: bool) {
+        let js = format!("self.__madify&&__madify({},{clicked})", serde_json::Value::from(key));
+        devtools(&self.web, &self.session, "Runtime.evaluate", serde_json::json!({ "expression": js }), |_| ());
+    }
+}
+
+/// Runs in the worker of a site that may show notifications: the engine would draw those itself, in a small window that
+/// Windows knows nothing about.
+const WORKER_JS: &str = r#"(()=>{if(self.__madify||!self.ServiceWorkerRegistration||!self.madifyKabar)return;const P=ServiceWorkerRegistration.prototype,
+list=P.getNotifications,mine=new Map,say=madifyKabar;delete self.madifyKabar;let n=0;const send=o=>say(JSON.stringify(o));let until=0;
+if(self.WindowClient){const f=WindowClient.prototype.focus;WindowClient.prototype.focus=function(){return Date.now()<until?Promise.resolve(this):f.apply(this,arguments)}}
+Object.defineProperty(self,'__madify',{value:(k,clicked)=>{const note=mine.get(k);if(!note)return;mine.delete(k);until=Date.now()+3000;
+const e=new ExtendableEvent(clicked?'notificationclick':'notificationclose');
+Object.defineProperties(e,{notification:{value:note},action:{value:''},reply:{value:null},waitUntil:{value:p=>{Promise.resolve(p).catch(()=>{})}}});self.dispatchEvent(e)}});
+P.showNotification=function showNotification(title,o){if(!arguments.length)return Promise.reject(new TypeError('1 argument required, but only 0 present.'));
+if(Notification.permission!=='granted')return Promise.reject(new TypeError('No notification permission has been granted for this origin.'));
+o=o||{};const k=Date.now()+'-'+ ++n,s=v=>v===undefined?'':String(v),tag=s(o.tag);
+if(tag)for(const [i,m] of mine)if(m.tag===tag)mine.delete(i);
+const note={title:String(title),body:s(o.body),tag,icon:s(o.icon),image:s(o.image),badge:s(o.badge),lang:s(o.lang),dir:s(o.dir)||'auto',data:o.data===undefined?null:o.data,
+silent:!!o.silent,renotify:!!o.renotify,requireInteraction:!!o.requireInteraction,timestamp:o.timestamp||Date.now(),actions:[],close(){if(mine.delete(k))send({shut:k})}};
+mine.set(k,note);send({key:k,title:note.title,body:note.body,tag,silent:note.silent});return Promise.resolve()};
+P.getNotifications=async function getNotifications(f){const all=await list.apply(this,arguments);return all.concat([...mine.values()].filter(m=>!f||!f.tag||m.tag===f.tag))}})()"#;
+
+/// The page left Ctrl+S alone; open the dialog if the key really was pressed just now.
+fn save_asked(msg: &str, saving: &std::cell::Cell<Option<std::time::Instant>>) {
+    if msg.len() < 40 && msg.contains("\"__madify_save\"") && saving.take().is_some_and(|t| t.elapsed().as_secs() < 3) {
+        post(Ev::Cmd(Cmd::SavePage));
+    }
+}
+
+/// A website waiting for permission to show notifications. Dropped without an answer, it is refused this once.
+pub struct NoteAsk {
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    hold: ICoreWebView2Deferral,
+}
+
+impl NoteAsk {
+    pub fn allow(&self) {
+        unsafe {
+            let _ = self.args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            // Remembered in the profile, where `forget_notes` can find it again.
+            if let Ok(a) = self.args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                let _ = a.SetSavesInProfile(true);
+            }
+        }
+    }
+}
+
+impl Drop for NoteAsk {
+    fn drop(&mut self) {
+        let _ = unsafe { self.hold.Complete() };
+    }
+}
+
+/// One entry of the page's right-click menu as the web engine offers it. An empty label is a separator.
+pub struct PageItem {
+    pub name: String,
+    pub label: String,
+    pub id: i32,
+    pub live: bool,
+    pub on: bool,
+    pub more: Vec<PageItem>,
+}
+
+/// The engine waiting for a choice from the right-click menu. Dropped without one, nothing happens on the page.
+pub struct PageAsk {
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+    hold: ICoreWebView2Deferral,
+}
+
+impl PageAsk {
+    pub fn pick(&self, id: i32) {
+        let _ = unsafe { self.args.SetSelectedCommandId(id) };
+    }
+}
+
+impl Drop for PageAsk {
+    fn drop(&mut self) {
+        let _ = unsafe { self.hold.Complete() };
+    }
+}
+
+/// `at` is relative to the page; `link` and `text` are what was clicked, empty when there is none.
+pub struct PageMenu {
+    pub ask: std::rc::Rc<PageAsk>,
+    pub items: Vec<PageItem>,
+    pub at: windows::Win32::Foundation::POINT,
+    pub link: String,
+    pub text: String,
+}
+
+unsafe fn page_items(all: &ICoreWebView2ContextMenuItemCollection) -> Res<Vec<PageItem>> {
+    let mut n = 0;
+    all.Count(&mut n)?;
+    let mut out = Vec::new();
+    for i in 0..n {
+        let it = all.GetValueAtIndex(i)?;
+        let (mut kind, mut id) = (COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default(), 0);
+        it.Kind(&mut kind)?;
+        it.CommandId(&mut id)?;
+        let bar = kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR;
+        out.push(PageItem {
+            name: read(|p| it.Name(p)).into(),
+            // `&` marks the letter to press and is not shown.
+            label: if bar { String::new() } else { String::from(read(|p| it.Label(p))).replace("&&", "\0").replace('&', "").replace('\0', "&") },
+            id,
+            live: flag(|p| it.IsEnabled(p)),
+            on: flag(|p| it.IsChecked(p)),
+            more: if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU { page_items(&it.Children()?)? } else { Vec::new() },
+        });
+    }
+    Ok(out)
+}
+
+/// The page's own `document` for each isolated world that runs scripts, by DevTools session and world.
+type Docs = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<(String, i64), Doc>>>;
+
+enum Doc {
+    /// Still being looked up. The scripts wait here in order: number and text.
+    Wait(Vec<(i64, String)>),
+    Ready(String),
+}
+
 /// Run script text sent by `assets/skrip.js`: in the sender's isolated world, or on the page in the same frame.
 /// Everything is bound to the sender's context, so a script never strays into a page opened afterwards.
-fn run_script(web: &ICoreWebView2, session: String, v: &serde_json::Value) {
+/// Every answer from the page has to wait while the page is busy loading, so the page is asked as little as possible:
+/// scripts that hook into a site must run early.
+fn run_script(web: &ICoreWebView2, session: String, v: &serde_json::Value, docs: &Docs) {
     use serde_json::json;
     let (Some(ctx), Some(raw)) = (v["executionContextId"].as_i64().filter(|_| v["name"] == RUN), v["payload"].as_str()) else { return };
     let ask: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
     let (Some(id), Some(code)) = (ask["id"].as_i64(), ask["code"].as_str().map(String::from)) else { return };
-    let (w, s) = (web.clone(), session.clone());
-    let reply = move |r: Option<serde_json::Value>| {
-        let bad = r.as_ref().map_or(Some("skrip gagal dijalankan"), |r| {
-            let e = &r["exceptionDetails"];
-            e["exception"]["description"].as_str().or(e["text"].as_str())
-        });
-        let js = format!("__Kiosy BrowserSkrip.done({id},{})", json!(bad));
-        devtools(&w, &s, "Runtime.evaluate", json!({ "expression": js, "contextId": ctx }), |_| ());
-    };
     if ask["main"] != true {
-        return devtools(web, &session, "Runtime.evaluate", json!({ "expression": code, "contextId": ctx }), reply);
+        let args = json!({ "expression": code, "contextId": ctx });
+        return run_in(web, &session, ctx, id, "Runtime.evaluate", args);
     }
+    let key = (session.clone(), ctx);
+    let mut all = docs.borrow_mut();
+    // The engine reuses world numbers in a new process, so a new world must not find the page of an old one.
+    if ask["first"] == true {
+        if all.len() > 200 {
+            all.retain(|_, d| matches!(d, Doc::Wait(_)));
+        }
+        all.remove(&key);
+    }
+    match all.get_mut(&key) {
+        Some(Doc::Ready(o)) => return run_on_page(web, &session, ctx, id, o, &code),
+        Some(Doc::Wait(l)) => return l.push((id, code)),
+        None => all.insert(key.clone(), Doc::Wait(vec![(id, code)])),
+    };
+    drop(all);
     // From `document` in the isolated world to the same `document` in the page's world.
-    let (w, s) = (web.clone(), session.clone());
+    let (w, s, docs) = (web.clone(), session.clone(), docs.clone());
+    let found = move |o: Option<String>| {
+        let old = match &o {
+            Some(o) => docs.borrow_mut().insert(key.clone(), Doc::Ready(o.clone())),
+            None => docs.borrow_mut().remove(&key),
+        };
+        let Some(Doc::Wait(l)) = old else { return };
+        for (id, code) in l {
+            match &o {
+                Some(o) => run_on_page(&w, &key.0, ctx, id, o, &code),
+                None => script_done(&w, &key.0, ctx, id, Some("skrip gagal dijalankan")),
+            }
+        }
+    };
+    let w = web.clone();
     devtools(web, &session, "Runtime.evaluate", json!({ "expression": "document", "contextId": ctx }), move |r| {
-        let Some(o) = r.and_then(|r| r["result"]["objectId"].as_str().map(String::from)) else { return reply(None) };
+        let Some(o) = r.and_then(|r| r["result"]["objectId"].as_str().map(String::from)) else { return found(None) };
         let (w2, s2) = (w.clone(), s.clone());
         devtools(&w, &s, "DOM.describeNode", json!({ "objectId": o }), move |r| {
-            let Some(n) = r.and_then(|r| r["node"]["backendNodeId"].as_i64()) else { return reply(None) };
-            let (w3, s3) = (w2.clone(), s2.clone());
+            let Some(n) = r.and_then(|r| r["node"]["backendNodeId"].as_i64()) else { return found(None) };
             devtools(&w2, &s2, "DOM.resolveNode", json!({ "backendNodeId": n }), move |r| {
-                let Some(o) = r.and_then(|r| r["object"]["objectId"].as_str().map(String::from)) else { return reply(None) };
-                devtools(&w3, &s3, "Runtime.callFunctionOn", json!({ "objectId": o, "functionDeclaration": code }), reply);
+                found(r.and_then(|r| r["object"]["objectId"].as_str().map(String::from)));
             });
         });
     });
+}
+
+fn run_on_page(web: &ICoreWebView2, session: &str, ctx: i64, id: i64, document: &str, code: &str) {
+    let args = serde_json::json!({ "objectId": document, "functionDeclaration": code });
+    run_in(web, session, ctx, id, "Runtime.callFunctionOn", args);
+}
+
+/// Run a script and report that it is done. Commands of one session run in the order they are sent, so the report does
+/// not wait for the script's answer.
+fn run_in(web: &ICoreWebView2, session: &str, ctx: i64, id: i64, method: &str, args: serde_json::Value) {
+    let (w, s) = (web.clone(), session.to_string());
+    devtools(web, session, method, args, move |r| {
+        let e = r.map(|mut r| r["exceptionDetails"].take()).unwrap_or_default();
+        if let Some(e) = e["exception"]["description"].as_str().or(e["text"].as_str()) {
+            let js = format!("console.error('Madify:',{})", serde_json::json!(e));
+            devtools(&w, &s, "Runtime.evaluate", serde_json::json!({ "expression": js, "contextId": ctx }), |_| ());
+        }
+    });
+    script_done(web, session, ctx, id, None);
+}
+
+fn script_done(web: &ICoreWebView2, session: &str, ctx: i64, id: i64, bad: Option<&str>) {
+    let js = format!("__madifySkrip.done({id},{})", serde_json::json!(bad));
+    devtools(web, session, "Runtime.evaluate", serde_json::json!({ "expression": js, "contextId": ctx }), |_| ());
 }
 
 type Shared = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
@@ -304,15 +490,67 @@ pub struct View {
     pub suspended: bool,
     /// Names of the extensions whose user scripts can already run in this tab.
     armed: Shared,
+    /// Notifications of the site's workers are taken over; see `hear_workers`.
+    workers: Cell<bool>,
     /// DevTools sessions of frames from other sites, which live in their own process.
     frames: Shared,
     /// Number of the installed quick translation script, so that it can be removed.
     quick: Slot,
     /// The same, for the script that holds back autoplay.
     still: Slot,
+    /// Site whose pages are dark on their own, so they are not darkened again. Empty: none.
+    unlit: Slot,
+    /// The next navigation was asked for by Madify itself: the address box, a bookmark, a new tab.
+    ours: std::rc::Rc<Cell<bool>>,
 }
 
 type Slot = std::rc::Rc<std::cell::RefCell<String>>;
+
+fn darken(web: &ICoreWebView2, on: bool) {
+    let args = if on { serde_json::json!({ "enabled": true }) } else { serde_json::json!({}) };
+    devtools(web, "", "Emulation.setAutoDarkModeOverride", args, |_| ());
+}
+
+/// The engine does not tell what the ad blocker package stopped, so the requests of a loaded page are counted afterwards.
+/// Private windows are left out: their blocked requests are counted one by one.
+fn tally(web: &ICoreWebView2) {
+    let private = web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).is_ok_and(|p| flag(|b| unsafe { p.IsInPrivateModeEnabled(b) }));
+    if !ADBLOCK.get() || private {
+        return;
+    }
+    let page = read(|p| unsafe { web.Source(p) });
+    let js = "performance.getEntriesByType('resource').map(e=>e.name.split('/')[2]||'').filter(h=>h&&h!==location.host).join(' ')";
+    let ask = serde_json::json!({ "expression": js, "returnByValue": true });
+    devtools(web, "", "Runtime.evaluate", ask, move |r| {
+        let Some(hosts) = r.and_then(|r| r["result"]["value"].as_str().map(str::to_string)) else { return };
+        let hosts: Vec<&str> = hosts.split(' ').filter(|h| !h.is_empty()).collect();
+        if !hosts.is_empty() {
+            BLOCK_COUNT.set(BLOCK_COUNT.get() + crate::blocker::count_ads(&hosts, &page));
+        }
+    });
+}
+
+/// Leave a page alone when it is dark on its own: the engine would turn its dark gradients white.
+fn judge(web: &ICoreWebView2, unlit: &Slot) {
+    let host = host_of(&read(|p| unsafe { web.Source(p) })).to_string();
+    if !NIGHT.get() || host.is_empty() {
+        return;
+    }
+    let (w, unlit) = (web.clone(), unlit.clone());
+    let ask = serde_json::json!({ "expression": DARK_JS, "returnByValue": true });
+    devtools(web, "", "Runtime.evaluate", ask, move |r| {
+        // No answer, or another site has opened in the meantime: change nothing.
+        let Some(dark) = r.and_then(|r| r["result"]["value"].as_bool()) else { return };
+        if host_of(&read(|p| unsafe { w.Source(p) })) != host {
+            return;
+        }
+        let now = if dark { host } else { String::new() };
+        let was = unlit.replace(now);
+        if was.is_empty() == dark {
+            darken(&w, NIGHT.get() && !dark);
+        }
+    });
+}
 
 impl Drop for View {
     fn drop(&mut self) {
@@ -325,7 +563,7 @@ impl Drop for View {
 impl View {
     pub fn new(ctl: ICoreWebView2Controller, env: &Env, id: u64) -> Res<Self> {
         let web = unsafe { ctl.CoreWebView2()? };
-        let v = Self { ctl, web, suspended: false, armed: Default::default(), frames: Default::default(), quick: Default::default(), still: Default::default() };
+        let v = Self { ctl, web, suspended: false, armed: Default::default(), workers: Default::default(), frames: Default::default(), quick: Default::default(), still: Default::default(), unlit: Default::default(), ours: Default::default() };
         v.hook(env, id)?;
         let _ = v.identity();
         if id != POP_ID && TR_CFG.with(|c| c.borrow().1) {
@@ -362,21 +600,117 @@ impl View {
                 })),
                 t,
             )?;
+            let (ours, trusted, shady) = (self.ours.clone(), Cell::new(false), std::rc::Rc::new(Cell::new(false)));
+            // Scripts of an ad network that takes over tabs were found on this page.
+            let (found, clean) = (shady.clone(), shady.clone());
             web.add_NavigationStarting(
-                &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                &NavigationStartingEventHandler::create(Box::new(move |w, a| {
+                    let (Some(w), Some(a)) = (w, a) else { return Ok(()) };
+                    if !flag(|p| a.IsRedirected(p)) {
+                        let mut kind = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                        if let Ok(a) = a.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
+                            let _ = a.NavigationKind(&mut kind);
+                        }
+                        trusted.set(ours.replace(false) || kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT);
+                    }
+                    // A page that sends the tab to an ad: the tab stays where it is.
+                    if ADBLOCK.get() && !trusted.get() && id != POP_ID {
+                        let (to, from, asked) = (read(|p| a.Uri(p)), read(|p| w.Source(p)), flag(|p| a.IsUserInitiated(p)));
+                        let away = crate::blocker::base(host_of(&to)) != crate::blocker::base(host_of(&from));
+                        if shady.get() && !asked && away && from.starts_with("http") || crate::blocker::is_ad_page(&to, &from, asked) {
+                            BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
+                            return a.SetCancel(true);
+                        }
+                    }
                     post(Ev::Loading(id));
                     Ok(())
                 })),
                 t,
             )?;
+            let unlit = self.unlit.clone();
             web.add_NavigationCompleted(
-                &NavigationCompletedEventHandler::create(Box::new(move |_, a| {
+                &NavigationCompletedEventHandler::create(Box::new(move |w, a| {
                     let mut code = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     let ok = a.is_some_and(|a| {
                         let _ = a.WebErrorStatus(&mut code);
                         flag(|p| a.IsSuccess(p))
                     });
                     post(Ev::Loaded(id, ok, code.0));
+                    if let (Some(w), true) = (w, ok && id != POP_ID) {
+                        tally(&w);
+                        judge(&w, &unlit);
+                    }
+                    Ok(())
+                })),
+                t,
+            )?;
+            web.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(move |_, a| {
+                    let Some(a) = a else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    a.PermissionKind(&mut kind)?;
+                    if kind != COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                        return Ok(()); // the engine asks for the others by itself
+                    }
+                    a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    // Only an answer of the user is remembered, not a refusal without a question.
+                    if let Ok(a3) = a.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                        a3.SetSavesInProfile(false)?;
+                    }
+                    if id != POP_ID {
+                        let ask = NoteAsk { hold: a.GetDeferral()?, args: a.clone() };
+                        post(Ev::NoteAsk(id, ask, read(|p| a.Uri(p)).into(), flag(|p| a.IsUserInitiated(p))));
+                    }
+                    Ok(())
+                })),
+                t,
+            )?;
+            if let Ok(w24) = web.cast::<ICoreWebView2_24>() {
+                w24.add_NotificationReceived(
+                    &NotificationReceivedEventHandler::create(Box::new(move |_, a| {
+                        let Some(a) = a else { return Ok(()) };
+                        let n = a.Notification()?;
+                        a.SetHandled(true)?;
+                        n.add_CloseRequested(
+                            &NotificationCloseRequestedEventHandler::create(Box::new(|n, _| {
+                                if let Some(n) = n {
+                                    crate::note::withdraw(&n);
+                                }
+                                Ok(())
+                            })),
+                            &mut 0,
+                        )?;
+                        let text = |f: &dyn Fn(*mut PWSTR) -> windows::core::Result<()>| String::from(read(f));
+                        let m = crate::note::Message {
+                            origin: crate::note::origin(&text(&|p| a.SenderOrigin(p))).unwrap_or_default().into(),
+                            title: text(&|p| n.Title(p)),
+                            body: text(&|p| n.Body(p)),
+                            tag: text(&|p| n.Tag(p)),
+                            silent: flag(|p| n.IsSilent(p)),
+                            from: crate::note::From::Page(id, n),
+                        };
+                        post(Ev::Note(m));
+                        Ok(())
+                    })),
+                    t,
+                )?;
+            }
+            let unlit = self.unlit.clone();
+            web.add_ContentLoading(
+                &ContentLoadingEventHandler::create(Box::new(move |w, _| {
+                    clean.set(false);
+                    let Some(w) = w else { return Ok(()) };
+                    if ADBLOCK.get() && id != POP_ID {
+                        if let Some(js) = crate::blocker::hide_script(&read(|p| w.Source(p))) {
+                            let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                            let _ = w.ExecuteScript(&HSTRING::from(js), &done);
+                        }
+                    }
+                    // Pages of the same site keep the verdict, so that they do not flash.
+                    if !unlit.borrow().is_empty() && host_of(&read(|p| w.Source(p))) != *unlit.borrow() {
+                        unlit.borrow_mut().clear();
+                        darken(&w, NIGHT.get());
+                    }
                     Ok(())
                 })),
                 t,
@@ -406,11 +740,22 @@ impl View {
                 })),
                 t,
             )?;
+            // When the user last pressed the mouse in a way that opens links in the background; see `BEHIND_JS`.
+            let behind: std::rc::Rc<std::cell::Cell<Option<std::time::Instant>>> = Default::default();
+            let pressed = behind.clone();
+            // When Ctrl+S was last pressed on this page. A message from the page alone does not open the dialog.
+            let saving: std::rc::Rc<std::cell::Cell<Option<std::time::Instant>>> = Default::default();
             web.add_NewWindowRequested(
-                &NewWindowRequestedEventHandler::create(Box::new(move |_, a| {
+                &NewWindowRequestedEventHandler::create(Box::new(move |w, a| {
                     let Some(a) = a else { return Ok(()) };
                     if !flag(|p| a.IsUserInitiated(p)) {
                         return a.SetHandled(true); // pop-up without a click: block
+                    }
+                    if let (Some(w), true) = (w, ADBLOCK.get()) {
+                        if crate::blocker::is_ad_page(&read(|p| a.Uri(p)), &read(|p| w.Source(p)), true) {
+                            BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
+                            return a.SetHandled(true);
+                        }
                     }
                     // Windows with a specific size (such as Google sign-in) need window.opener, so let WebView2
                     // open them as real windows.
@@ -418,41 +763,26 @@ impl View {
                         return Ok(());
                     }
                     a.SetHandled(true)?;
-                    post(Ev::OpenTab(id, read(|p| a.Uri(p))));
+                    let u = read(|p| a.Uri(p));
+                    let back = id != POP_ID && behind.get().is_some_and(|t| t.elapsed().as_secs() < 5);
+                    post(if back { Ev::OpenBack(id, u.into()) } else { Ev::OpenTab(id, u) });
                     Ok(())
                 })),
                 t,
             )?;
-            if let (Ok(w11), Ok(e9), true) = (web.cast::<ICoreWebView2_11>(), env.cast::<ICoreWebView2Environment9>(), id != POP_ID) {
+            if let (Ok(w11), true) = (web.cast::<ICoreWebView2_11>(), id != POP_ID) {
                 w11.add_ContextMenuRequested(
                     &ContextMenuRequestedEventHandler::create(Box::new(move |_, a| {
                         let Some(a) = a else { return Ok(()) };
-                        let (on, items) = (a.ContextMenuTarget()?, a.MenuItems()?);
-                        let add = |at: u32, label: String, ev: fn(u64, String) -> Ev, text: String| -> Res<()> {
-                            let none = None::<&windows::Win32::System::Com::IStream>;
-                            let it = e9.CreateContextMenuItem(&HSTRING::from(label.replace('&', "&&")), none, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
-                            let pick = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-                                post(ev(id, text.clone()));
-                                Ok(())
-                            }));
-                            it.add_CustomItemSelected(&pick, &mut 0)?;
-                            items.InsertValueAtIndex(at, &it)
-                        };
+                        let (on, items) = (a.ContextMenuTarget()?, page_items(&a.MenuItems()?)?);
                         let text: String = if flag(|p| on.HasSelection(p)) { read(|p| on.SelectionText(p)).into() } else { String::new() };
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        if !text.is_empty() {
-                            let mut short: String = text.chars().take(30).collect();
-                            if text.chars().count() > 30 {
-                                short.push('…');
-                            }
-                            add(0, crate::lang::trf("Cari “{}” di web", &[&short]), Ev::Search, text.chars().take(500).collect())?;
-                        }
-                        if flag(|p| on.HasLinkUri(p)) {
-                            let url: String = read(|p| on.LinkUri(p)).into();
-                            if url.starts_with("http") {
-                                add(0, crate::lang::tr("Buka tautan di tab latar belakang").into(), Ev::OpenBack, url)?;
-                            }
-                        }
+                        let link: String = if flag(|p| on.HasLinkUri(p)) { read(|p| on.LinkUri(p)).into() } else { String::new() };
+                        let mut at = windows::Win32::Foundation::POINT::default();
+                        a.Location(&mut at)?;
+                        // Madify draws the menu itself; the engine waits for the answer.
+                        let ask = std::rc::Rc::new(PageAsk { hold: a.GetDeferral()?, args: a.clone() });
+                        a.SetHandled(true)?;
+                        post(Ev::PageMenu(id, PageMenu { ask, items, at, link, text: text.split_whitespace().collect::<Vec<_>>().join(" ") }));
                         Ok(())
                     })),
                     t,
@@ -472,11 +802,14 @@ impl View {
                 t,
             )?;
             if let Ok(w2) = web.cast::<ICoreWebView2_2>() {
-                let first = Cell::new(true);
+                let (first, unlit) = (Cell::new(true), self.unlit.clone());
                 w2.add_DOMContentLoaded(
-                    &DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
+                    &DOMContentLoadedEventHandler::create(Box::new(move |w, _| {
                         if first.replace(false) {
                             post(Ev::Dom(id));
+                        }
+                        if let (Some(w), true) = (w, id != POP_ID) {
+                            judge(&w, &unlit);
                         }
                         Ok(())
                     })),
@@ -548,11 +881,21 @@ impl View {
                 Ok(w) => w.AddWebResourceRequestedFilterWithRequestSourceKinds(pattern, what, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
                 Err(_) => web.AddWebResourceRequestedFilter(pattern, what),
             };
-            watch(windows::core::w!("https://Kiosy Browser.invalid/*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+            watch(windows::core::w!("https://madify.invalid/*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+            for p in AD_SCRIPTS {
+                watch(PCWSTR(HSTRING::from(p.replace('#', &"?".repeat(32))).as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT)?;
+            }
             if id != POP_ID {
                 // For the media menu: what `<video>` and `<audio>` load, and playlists loaded by scripts.
                 watch(windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA)?;
                 watch(windows::core::w!("*.m3u8*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+            }
+            let private = web.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()).is_ok_and(|p| flag(|b| p.IsInPrivateModeEnabled(b)));
+            if private {
+                // The ad blocker package does not run here, so these requests are checked one by one.
+                for what in [COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST] {
+                    watch(windows::core::w!("*"), what)?;
+                }
             }
             let env = env.clone();
             let (names, frames) = (self.armed.clone(), self.frames.clone());
@@ -565,16 +908,25 @@ impl View {
                     let names = names.borrow();
                     // `assets/skrip.js` has just started in a frame and needs its functions.
                     if !names.is_empty() && read(|p| req.Uri(p)) == READY {
-                        if let Some(w) = w {
-                            bind_scripts(&w, "", &names);
-                            frames.borrow().iter().for_each(|s| bind_scripts(&w, s, &names));
-                        }
                         let r = env.CreateWebResourceResponse(None, 204, windows::core::w!("OK"), &HSTRING::from("Cache-Control: no-store"))?;
-                        return a.SetResponse(&r);
+                        a.SetResponse(&r)?;
+                        if let Some(w) = w {
+                            frames.borrow().iter().for_each(|s| bind_scripts(&w, s, &names));
+                            // The answer arrives once the function is there, so the script does not have to wait for a timer.
+                            let hold = a.GetDeferral()?;
+                            bind_scripts(&w, "", &names);
+                            devtools(&w, "", "Runtime.evaluate", serde_json::json!({ "expression": "0" }), move |_| {
+                                let _ = hold.Complete();
+                            });
+                        }
+                        return Ok(());
                     }
+                    let url = read(|p| req.Uri(p));
+                    let page = w.as_ref().map(|w| read(|p| w.Source(p))).unwrap_or_default();
+                    let script = ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT;
                     if ADBLOCK.get()
                         && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
-                        && is_blocked(&read(|p| req.Uri(p)))
+                        && (is_blocked(&url) || script && is_ad_script(&url, &page) || private && crate::blocker::is_ad_request(&url, &page))
                     {
                         let r = env.CreateWebResourceResponse(
                             None,
@@ -583,6 +935,9 @@ impl View {
                             &HSTRING::new(),
                         )?;
                         a.SetResponse(&r)?;
+                        if script && is_ad_script(&url, &page) {
+                            found.set(true);
+                        }
                         BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
                         return Ok(());
                     }
@@ -604,19 +959,47 @@ impl View {
                 t,
             )?;
             if id != POP_ID {
+                // Links inside a frame: its messages do not reach the page's own handler.
+                if let Ok(w4) = web.cast::<ICoreWebView2_4>() {
+                    let (pressed, saving) = (pressed.clone(), saving.clone());
+                    w4.add_FrameCreated(
+                        &FrameCreatedEventHandler::create(Box::new(move |_, a| {
+                            let Some(a) = a else { return Ok(()) };
+                            let (f, pressed) = (a.Frame()?.cast::<ICoreWebView2Frame2>()?, pressed.clone());
+                            let saving = saving.clone();
+                            f.add_WebMessageReceived(
+                                &FrameWebMessageReceivedEventHandler::create(Box::new(move |_, a| {
+                                    let msg = a.map(|a| read(|p| a.WebMessageAsJson(p))).unwrap_or_default();
+                                    if msg.len() < 40 && msg.contains("\"__madify_back\"") {
+                                        pressed.set(msg.contains('1').then(std::time::Instant::now));
+                                    }
+                                    save_asked(&msg, &saving);
+                                    Ok(())
+                                })),
+                                &mut 0,
+                            )
+                        })),
+                        t,
+                    )?;
+                }
+                let saving = saving.clone();
                 web.add_WebMessageReceived(
                     &WebMessageReceivedEventHandler::create(Box::new(move |w, a| {
                         let Some(a) = a else { return Ok(()) };
                         let msg = read(|p| a.WebMessageAsJson(p));
-                        if msg.contains("\"__Kiosy Browser_add\"") {
+                        if msg.contains("\"__madify_add\"") {
                             // The id comes from the tab's address, not from the message: only store pages are
                             // listened to.
                             let at = w.map(|w| read(|p| w.Source(p))).unwrap_or_default();
                             if let Some(ext) = crate::crx::store_id(&at) {
                                 post(Ev::InstallCrx(ext.into()));
                             }
-                        } else if msg.len() < 1_000_000 && msg.contains("\"__Kiosy Browser_tr\"") {
+                        } else if msg.len() < 1_000_000 && msg.contains("\"__madify_tr\"") {
                             post(Ev::TrReq(id, msg));
+                        } else if msg.len() < 40 && msg.contains("\"__madify_back\"") {
+                            pressed.set(msg.contains('1').then(std::time::Instant::now));
+                        } else {
+                            save_asked(&msg, &saving);
                         }
                         Ok(())
                     })),
@@ -643,7 +1026,20 @@ impl View {
                     }
                     let mut vk = 0;
                     a.VirtualKey(&mut vk)?;
+                    let chord = keys::held(vk as u16);
+                    if keys::given_up(chord) {
+                        // The page may use it now, but the engine would still do the old thing (reload with F5).
+                        if let Ok(a) = a.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>() {
+                            a.SetIsBrowserAcceleratorKeyEnabled(false)?;
+                        }
+                        return Ok(());
+                    }
                     if let Some(cmd) = key_to_cmd(vk as u16) {
+                        if cmd == Cmd::SavePage && chord == keys::CTRL | windows::Win32::UI::Input::KeyboardAndMouse::VK_S.0 as u32 {
+                            // Editors on the web save with it too, so the page goes first; see `KEYS_JS`.
+                            saving.set(Some(std::time::Instant::now()));
+                            return Ok(());
+                        }
                         a.SetHandled(true)?;
                         post(Ev::Cmd(cmd));
                     }
@@ -655,12 +1051,12 @@ impl View {
         Ok(())
     }
 
-    /// Kiosy Browser introduces itself as Kiosy Browser, not Edge: the Edg/ token is removed from the user agent and the brand
+    /// Madify introduces itself as Madify, not Edge: the Edg/ token is removed from the user agent and the brand
     /// list (Sec-CH-UA, navigator.userAgentData) is replaced.
     fn identity(&self) -> Res<()> {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
-            set.SetIsBuiltInErrorPageEnabled(false)?; // replaced by Kiosy Browser's error page
+            set.SetIsBuiltInErrorPageEnabled(false)?; // replaced by Madify's error page
             // WebView2's built-in password manager: offer to save credentials and fill them in. Its storage is
             // encrypted by the web engine (DPAPI) in the profile; private windows still store nothing. if-let
             // keeps this safe on old WebView2 runtimes.
@@ -675,13 +1071,13 @@ impl View {
             let full = version();
             let full = full.split(' ').next().unwrap_or("").to_string();
             let major = full.split('.').next().unwrap_or("");
-            // "Google Chrome" is included so that sites (the Chrome Web Store among them) recognize Kiosy Browser as an
-            // ordinary Chromium browser, not as Edge or an unknown browser; "Kiosy Browser" stays as its real identity.
+            // "Google Chrome" is included so that sites (the Chrome Web Store among them) recognize Madify as an
+            // ordinary Chromium browser, not as Edge or an unknown browser; "Madify" stays as its real identity.
             let list = |engine: &str, own: &str, other: &str| {
                 serde_json::json!([
                     { "brand": "Chromium", "version": engine },
                     { "brand": "Google Chrome", "version": engine },
-                    { "brand": "Kiosy Browser", "version": own },
+                    { "brand": "Madify", "version": own },
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
@@ -690,13 +1086,21 @@ impl View {
             let fix = BRANDS_JS.replace("$FULL", me).replace("$MAJOR", me.split('.').next().unwrap_or("1"));
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
-            // Chrome Web Store: remove the "switch to Chrome" pitches so that Kiosy Browser's own flow is what shows.
+            // Chrome Web Store: remove the "switch to Chrome" pitches so that Madify's own flow is what shows.
             let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
+            let d5 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+            self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(format!("{BEHIND_JS};{KEYS_JS}")), &d5)?;
+            if self.web.cast::<ICoreWebView2_24>().is_ok() {
+                let d6 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+                self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(NOTE_JS), &d6)?;
+            }
             // Ad cleanup for YouTube and Spotify, part of the ad blocker.
             if ADBLOCK.get() {
                 let d2 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
                 self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN), &d2)?;
+                let d4 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+                self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(WALL_JS), &d4)?;
             }
             let meta = serde_json::json!({
                 "userAgent": ua,
@@ -714,7 +1118,7 @@ impl View {
             self.web.CallDevToolsProtocolMethod(windows::core::w!("Emulation.setUserAgentOverride"), &HSTRING::from(meta.to_string()), None)
         }
     }
-    /// Sites that support dark mode follow Kiosy Browser's theme.
+    /// Sites that support dark mode follow Madify's theme.
     pub fn post_msg(&self, json: &str) {
         let _ = unsafe { self.web.PostWebMessageAsJson(&HSTRING::from(json)) };
     }
@@ -723,13 +1127,20 @@ impl View {
     }
     /// Install the translator on this page if it is not there yet, then translate.
     pub fn translate_page(&self, target: &str) {
-        let msg = serde_json::json!({ "__Kiosy Browser_tr": true, "cmd": "translate", "tl": crate::translate::valid_target(target) }).to_string();
+        let msg = serde_json::json!({ "__madify_tr": true, "cmd": "translate", "tl": crate::translate::valid_target(target) }).to_string();
+        let web = self.web.clone();
+        let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, _| unsafe { web.PostWebMessageAsJson(&HSTRING::from(&msg)) }));
+        let _ = unsafe { self.web.ExecuteScript(&HSTRING::from(Self::translate_js()), &done) };
+    }
+    /// Translate a piece of text and show the answer near `at`, a point on the page.
+    pub fn translate_text(&self, text: &str, at: windows::Win32::Foundation::POINT) {
+        let msg = serde_json::json!({ "__madify_tr": true, "cmd": "quick", "text": text, "x": at.x, "y": at.y }).to_string();
         let web = self.web.clone();
         let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, _| unsafe { web.PostWebMessageAsJson(&HSTRING::from(&msg)) }));
         let _ = unsafe { self.web.ExecuteScript(&HSTRING::from(Self::translate_js()), &done) };
     }
     pub fn translate_restore(&self) {
-        self.post_msg(r#"{"__Kiosy Browser_tr":true,"cmd":"restore"}"#);
+        self.post_msg(r#"{"__madify_tr":true,"cmd":"restore"}"#);
     }
     /// Reinstall the quick translation script for the next pages, or remove it when turned off.
     fn quick_script(&self) {
@@ -770,7 +1181,7 @@ impl View {
             let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
             let _ = unsafe { self.web.ExecuteScript(&HSTRING::from(Self::translate_js()), &done) };
         }
-        let msg = serde_json::json!({ "__Kiosy Browser_tr": true, "cmd": "config", "tl": crate::translate::valid_target(&tl), "quick": quick, "dark": LOOK.get().0 });
+        let msg = serde_json::json!({ "__madify_tr": true, "cmd": "config", "tl": crate::translate::valid_target(&tl), "quick": quick, "dark": LOOK.get().0 });
         self.post_msg(&msg.to_string());
     }
     pub fn scheme(&self) {
@@ -781,15 +1192,14 @@ impl View {
     }
     /// Darken sites that have no dark mode of their own, or stop doing so. The open page follows at once.
     pub fn night(&self) {
-        let args = if NIGHT.get() { serde_json::json!({ "enabled": true }) } else { serde_json::json!({}) };
-        devtools(&self.web, "", "Emulation.setAutoDarkModeOverride", args, |_| ());
+        darken(&self.web, NIGHT.get() && self.unlit.borrow().is_empty());
+        judge(&self.web, &self.unlit);
     }
-    /// Destination folder for downloads. When the folder no longer exists, fall back to Downloads.
+    /// Destination folder for downloads. When the folder no longer exists, fall back to the usual one.
     pub fn download_dir(&self, dir: &str) {
-        let own = std::env::var("USERPROFILE").map(|p| p + "\\Downloads").unwrap_or_default();
-        let dir = if std::path::Path::new(dir).is_dir() { dir } else { &own };
+        let dir = crate::media::target_dir(dir);
         if let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }) {
-            let _ = unsafe { p.SetDefaultDownloadFolderPath(&HSTRING::from(dir)) };
+            let _ = unsafe { p.SetDefaultDownloadFolderPath(&HSTRING::from(dir.as_path())) };
         }
     }
     /// Color behind a page that has not been painted yet.
@@ -809,6 +1219,7 @@ impl View {
         read(|p| unsafe { self.web.Source(p) })
     }
     pub fn go(&self, url: &str) -> bool {
+        self.ours.set(true);
         unsafe { self.web.Navigate(&HSTRING::from(url)).is_ok() }
     }
     pub fn back(&self) {
@@ -882,6 +1293,12 @@ impl View {
             }
         }
     }
+    /// Ask where to save the page, as an HTML file or a single archive.
+    pub fn save_page(&self) {
+        if let Ok(w) = self.web.cast::<ICoreWebView2_25>() {
+            let _ = unsafe { w.ShowSaveAsUI(None) };
+        }
+    }
     pub fn print(&self) {
         if let Ok(w) = self.web.cast::<ICoreWebView2_16>() {
             let _ = unsafe { w.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) };
@@ -940,6 +1357,38 @@ impl View {
         }));
         let _ = unsafe { p.GetBrowserExtensions(&done) };
     }
+    /// Load the ad blocker package into this profile, or switch it on or off. `fresh`: its files were replaced.
+    pub fn use_blocker(&self, fresh: bool) {
+        let Some(dir) = crate::blocker::home() else { return };
+        let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile7>()) else {
+            return;
+        };
+        let set = |e: &ICoreWebView2BrowserExtension| {
+            if flag(|p| unsafe { e.IsEnabled(p) }) != ADBLOCK.get() {
+                let _ = unsafe { e.Enable(ADBLOCK.get(), &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(())))) };
+            }
+        };
+        let q = p.clone();
+        let done = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list| {
+            hr?;
+            let Some(list) = list else { return Ok(()) };
+            let mut n = 0;
+            unsafe { list.Count(&mut n)? };
+            let old = (0..n).filter_map(|i| unsafe { list.GetValueAtIndex(i) }.ok()).find(|e| read(|p| unsafe { e.Id(p) }) == crate::blocker::ID);
+            match old {
+                Some(e) if !fresh => set(&e),
+                _ => {
+                    let done = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |_, e| {
+                        e.iter().for_each(set);
+                        Ok(())
+                    }));
+                    unsafe { q.AddBrowserExtension(&HSTRING::from(dir.as_path()), &done)? };
+                }
+            }
+            Ok(())
+        }));
+        let _ = unsafe { p.GetBrowserExtensions(&done) };
+    }
     /// Reload an extension whose folder content was just replaced. `quiet`: only report failures.
     pub fn reload_ext(&self, id: String, dir: &std::path::Path, on: bool, quiet: bool) {
         let r = self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile7>()).and_then(|p| {
@@ -970,21 +1419,105 @@ impl View {
         self.armed.borrow_mut().extend(new.clone());
         if first {
             let _ = self.hear_scripts();
-            watch_frames(&self.web, "");
+            if self.workers.get() {
+                self.hear_workers(0); // already listening: this only adds the frames
+            } else {
+                watch_frames(&self.web, "");
+            }
         }
         bind_scripts(&self.web, "", &new);
+    }
+
+    /// Take over the notifications of the open site's background workers, now and when they start again.
+    pub fn hear_workers(&self, id: u64) {
+        if !self.workers.replace(true) && self.hear_tells(id).is_err() {
+            return;
+        }
+        let mut kinds = vec![serde_json::json!({ "type": "service_worker" })];
+        if !self.armed.borrow().is_empty() {
+            kinds.push(serde_json::json!({ "type": "iframe" }));
+        }
+        let args = serde_json::json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": kinds });
+        devtools(&self.web, "", "Target.setAutoAttach", args, |_| ());
+    }
+
+    fn hear_tells(&self, id: u64) -> Res<()> {
+        let mut t = 0i64;
+        let live: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, String>>> = Default::default();
+        unsafe {
+            let known = live.clone();
+            let come = self.web.GetDevToolsProtocolEventReceiver(windows::core::w!("Target.attachedToTarget"))?;
+            come.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, a| {
+                    let (Some(w), Some(a)) = (w, a) else { return Ok(()) };
+                    let v: serde_json::Value = serde_json::from_str(&read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
+                    if v["targetInfo"]["type"] != "service_worker" {
+                        return Ok(());
+                    }
+                    if let (Some(s), Some(o)) = (v["sessionId"].as_str().map(String::from), v["targetInfo"]["url"].as_str().and_then(crate::note::origin)) {
+                        known.borrow_mut().insert(s.clone(), o.into());
+                        let w2 = w.clone();
+                        devtools(&w, &s.clone(), "Runtime.addBinding", serde_json::json!({ "name": TELL }), move |_| {
+                            devtools(&w2, &s, "Runtime.evaluate", serde_json::json!({ "expression": WORKER_JS }), |_| ());
+                        });
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+            let known = live.clone();
+            let gone = self.web.GetDevToolsProtocolEventReceiver(windows::core::w!("Target.detachedFromTarget"))?;
+            gone.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, a| {
+                    if let Some(a) = a {
+                        let v: serde_json::Value = serde_json::from_str(&read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
+                        known.borrow_mut().remove(v["sessionId"].as_str().unwrap_or_default());
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+            let run = self.web.GetDevToolsProtocolEventReceiver(windows::core::w!("Runtime.bindingCalled"))?;
+            run.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, a| {
+                    let (Some(w), Some(a)) = (w, a) else { return Ok(()) };
+                    let v: serde_json::Value = serde_json::from_str(&read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
+                    let session: String = read(|p| a.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>().and_then(|a| a.SessionId(p))).into();
+                    let (Some(origin), true) = (live.borrow().get(&session).cloned(), v["name"] == TELL) else { return Ok(()) };
+                    let m: serde_json::Value = serde_json::from_str(v["payload"].as_str().unwrap_or_default()).unwrap_or_default();
+                    let text = |k: &str| m[k].as_str().unwrap_or_default().to_string();
+                    if let Some(k) = m["shut"].as_str() {
+                        crate::note::withdraw_worker(&origin, k);
+                    } else if m["key"].is_string() {
+                        let worker = Worker { web: w, session, origin: origin.clone() };
+                        post(Ev::Note(crate::note::Message {
+                            from: crate::note::From::Worker(id, worker, text("key")),
+                            origin,
+                            title: text("title"),
+                            body: text("body"),
+                            tag: text("tag"),
+                            silent: m["silent"] == true,
+                        }));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+        }
+        Ok(())
     }
 
     fn hear_scripts(&self) -> Res<()> {
         let mut t = 0i64;
         unsafe {
+            let docs = Docs::default();
             let run = self.web.GetDevToolsProtocolEventReceiver(windows::core::w!("Runtime.bindingCalled"))?;
             run.add_DevToolsProtocolEventReceived(
-                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(|w, a| {
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, a| {
                     if let (Some(w), Some(a)) = (w, a) {
                         let v: serde_json::Value = serde_json::from_str(&read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
                         let from = a.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>().map(|a| read(|p| a.SessionId(p))).unwrap_or_default();
-                        run_script(&w, from, &v);
+                        run_script(&w, from, &v, &docs);
                     }
                     Ok(())
                 })),
@@ -997,7 +1530,9 @@ impl View {
                 &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, a| {
                     if let (Some(w), Some(a)) = (w, a) {
                         let v: serde_json::Value = serde_json::from_str(&read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
-                        if let Some(s) = v["sessionId"].as_str() {
+                        // DevTools windows and background workers are not frames; see `dress_tools` and `hear_workers`.
+                        let frame = v["targetInfo"]["type"] == "iframe";
+                        if let (Some(s), true) = (v["sessionId"].as_str(), frame) {
                             frames.borrow_mut().push(s.into());
                             watch_frames(&w, s);
                             bind_scripts(&w, s, &names.borrow());
@@ -1021,6 +1556,37 @@ impl View {
             )?;
         }
         Ok(())
+    }
+
+    /// Forget that a site may show notifications; it has to ask again.
+    pub fn forget_notes(&self, origin: &str) {
+        let done = SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+        let _ = unsafe {
+            self.web
+                .cast::<ICoreWebView2_13>()
+                .and_then(|w| w.Profile()?.cast::<ICoreWebView2Profile4>())
+                .and_then(|p| p.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, &HSTRING::from(origin), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &done))
+        };
+    }
+
+    /// Give open DevTools windows Madify's colors.
+    pub fn dress_tools(&self) {
+        let web = self.web.clone();
+        devtools(&self.web, "", "Target.getTargets", serde_json::json!({ "filter": [{}] }), move |r| {
+            for t in r.iter().filter_map(|r| r["targetInfos"].as_array()).flatten() {
+                if t["type"] != "page" || !t["url"].as_str().is_some_and(|u| u.starts_with("devtools://devtools/bundled/")) {
+                    continue;
+                }
+                let w = web.clone();
+                devtools(&web, "", "Target.attachToTarget", serde_json::json!({ "targetId": t["targetId"], "flatten": true }), move |r| {
+                    let Some(s) = r.and_then(|r| r["sessionId"].as_str().map(String::from)) else { return };
+                    let (w2, gone) = (w.clone(), serde_json::json!({ "sessionId": s }));
+                    devtools(&w, &s, "Runtime.evaluate", serde_json::json!({ "expression": crate::inspeksi::script() }), move |_| {
+                        devtools(&w2, "", "Target.detachFromTarget", gone, |_| ());
+                    });
+                });
+            }
+        });
     }
 
     /// Measure an extension page's content after `wait` milliseconds.
@@ -1115,6 +1681,19 @@ impl View {
 }
 
 /// A playing video comes first, then the largest one. Frames from other sites are out of reach.
+/// Is the page dark on its own? Looks at the background behind points spread over the window. The colors read here
+/// are the site's own, also while the page is being darkened.
+const DARK_JS: &str = r#"(()=>{const d=document,E=d.documentElement,C=e=>getComputedStyle(e),W=innerWidth,H=innerHeight;
+if(!d.body||!W||!H)return null;
+const base=C(E).colorScheme.includes('dark')&&matchMedia('(prefers-color-scheme:dark)').matches;
+let n=0,k=0;
+for(let i=1;i<8;i++)for(let j=1;j<6;j++){let e=d.elementFromPoint(W*i/8,H*j/6),v=base;
+if(e&&/^(IMG|VIDEO|CANVAS|IFRAME|svg)$/.test(e.tagName))continue;
+for(;e;e=e.parentElement){const s=C(e),m=s.backgroundColor.match(/^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?/);
+if(m&&(m[4]===undefined||+m[4]>.5)){v=.2126*m[1]+.7152*m[2]+.0722*m[3]<80;break}
+if(s.backgroundImage!=='none'){v=null;break}}
+if(v!==null){n++;if(v)k++}}
+return n>4?k/n>=.8:null})()"#;
 const READABLE_JS: &str = r#"(()=>{let n=0;for(const p of document.querySelectorAll('p,pre')){const l=(p.textContent||'').trim().length;if(l<140||p.closest('li')||!p.offsetHeight)continue;n+=Math.sqrt(l-140);if(n>20)return true;}return false;})()"#;
 
 /// Hold media until the user touches the page: `play()` is rejected, like Chrome's rule for video with sound, and
@@ -1125,7 +1704,7 @@ const P=HTMLMediaElement.prototype,real=P.play;
 P.play=function play(){return ok()?real.apply(this,arguments):Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.",'NotAllowedError'));};
 document.addEventListener('play',e=>{if(!ok()&&e.target instanceof HTMLMediaElement)e.target.pause();},true);})()"#;
 
-const READER_JS: &str = r#"(()=>{try{const ID='__Kiosy Browser_reader__';
+const READER_JS: &str = r#"(()=>{try{const ID='__madify_reader__';
 const old=document.getElementById(ID);
 if(old){old.remove();document.documentElement.style.overflow='';return 'off';}
 const score=e=>{let n=0;for(const p of e.querySelectorAll('p')){const t=(p.innerText||'').trim();if(t.length>20)n+=t.length;}return n;};
@@ -1192,6 +1771,48 @@ if(yt){
 }else{setInterval(mount,1500);}
 }catch(e){}})()"#;
 
+/// Removes the "turn off your ad blocker" layer that covers a page. Only a short layer that floats over the middle of
+/// the window and says so is touched, and only in the first half minute. Then the page can be scrolled and read again.
+const WALL_JS: &str = r#"(()=>{if(top!==self||!/^https?:$/.test(location.protocol))return;
+const says=t=>t.length<900&&/ad[\s-]?block|pemblokir iklan/i.test(t)&&/disabl|turn(ed|ing)? off|allow|whitelist|enabled|detect|matikan|nonaktif|izinkan/i.test(t);
+let n=0,opened=false;
+const look=()=>{try{
+const W=innerWidth,H=innerHeight;
+for(let i=0;i<4;i++){
+let e=document.elementFromPoint(W/2,H/2),layer=null;
+for(;e&&e!==document.body&&e!==document.documentElement;e=e.parentElement)if(getComputedStyle(e).position==='fixed')layer=e;
+if(!layer||layer.querySelector('input[type=password]'))break;
+const t=(layer.innerText||'').trim(),b=layer.getBoundingClientRect();
+if(!says(t)&&!(opened&&!t&&b.width>=W*.9&&b.height>=H*.9&&!layer.querySelector('video,iframe,canvas,img')))break;
+layer.style.setProperty('display','none','important');opened=true}
+if(opened&&!document.getElementById('mad-open')){const s=document.createElement('style');s.id='mad-open';
+s.textContent='html,body{overflow:auto!important}body,body>*{filter:none!important}';document.head.appendChild(s)}
+}catch(e){}if(++n<30)setTimeout(look,1000)};
+addEventListener('DOMContentLoaded',()=>setTimeout(look,300))})()"#;
+
+/// The engine reports only notifications made by the page. Pages that ask their service worker to show one get the same
+/// kind, so that it reaches Windows as well.
+const NOTE_JS: &str = r#"(()=>{const P=window.ServiceWorkerRegistration&&ServiceWorkerRegistration.prototype,N=window.Notification;
+if(!P||!N||!P.showNotification)return;const show=P.showNotification,list=P.getNotifications,mine=new Set;
+P.showNotification=function showNotification(title,o){if(!arguments.length||N.permission!=='granted')return show.apply(this,arguments);
+return new Promise((ok,no)=>{let n;try{const {actions,...rest}=o||{};n=new N(title,rest)}catch(e){return no(e)}
+mine.add(n);n.addEventListener('show',()=>ok());n.addEventListener('error',()=>{mine.delete(n);no(new TypeError('The notification could not be shown.'))});
+n.addEventListener('close',()=>mine.delete(n))})};
+P.getNotifications=async function getNotifications(f){const all=await list.apply(this,arguments);return all.concat([...mine].filter(n=>!f||!f.tag||n.tag===f.tag))}})()"#;
+
+/// The engine does not say how a new tab was asked for. This tells it before the click ends: the middle button, or Ctrl
+/// with the left one, opens a link in the background; with Shift the new tab comes to the front, as in Chrome.
+const BEHIND_JS: &str = r#"(()=>{const w=window.chrome&&chrome.webview;if(!w)return;const send=w.postMessage.bind(w);let was=0;
+addEventListener('mousedown',e=>{if(!e.isTrusted)return;
+const b=+(!e.shiftKey&&(e.button===1||e.button===0&&e.ctrlKey));if(b||was)send({__madify_back:b});was=b},true)})()"#;
+
+/// Ctrl+S that the page has no use for. The last word is only known at the very end of the event, so the listener that
+/// decides is added while the event is under way.
+const KEYS_JS: &str = r#"(()=>{const w=window.chrome&&chrome.webview;if(!w)return;const send=w.postMessage.bind(w);
+addEventListener('keydown',e=>{if(!e.isTrusted||e.repeat||!e.ctrlKey||e.shiftKey||e.altKey||e.metaKey||e.keyCode!==83)return;
+const last=x=>{if(x===e&&!e.defaultPrevented){e.preventDefault();send({__madify_save:1})}};
+addEventListener('keydown',last);setTimeout(()=>removeEventListener('keydown',last))},true)})()"#;
+
 const BRANDS_JS: &str = r#"(()=>{const d=navigator.userAgentData,P=self.NavigatorUAData&&NavigatorUAData.prototype;
 if(!d||!P)return;
 const need=l=>l.some(b=>/Edge/.test(b.brand))||!l.some(b=>/Google Chrome/.test(b.brand));
@@ -1200,22 +1821,22 @@ const g=Object.getOwnPropertyDescriptor(P,'brands'),h=P.getHighEntropyValues,j=P
 cv=l=>{const c=l.find(b=>/Chromium/.test(b.brand));return c?c.version:'$MAJOR'},
 f=(l,v)=>{let o=l.filter(b=>!/Edge/.test(b.brand));
 if(!o.some(b=>/Google Chrome/.test(b.brand)))o=o.concat({brand:'Google Chrome',version:cv(l)});
-if(!o.some(b=>/Kiosy Browser/.test(b.brand)))o=o.concat({brand:'Kiosy Browser',version:v});return o},
+if(!o.some(b=>/Madify/.test(b.brand)))o=o.concat({brand:'Madify',version:v});return o},
 w=o=>{if(o.brands)o.brands=f(o.brands,'$MAJOR');if(o.fullVersionList)o.fullVersionList=f(o.fullVersionList,'$FULL');return o};
 Object.defineProperty(P,'brands',{...g,get(){return f(g.get.call(this),'$MAJOR')}});
 P.getHighEntropyValues=function(x){return h.call(this,x).then(w)};P.toJSON=function(){return w(j.call(this))}})()"#;
 
 /// On the Chrome Web Store, Google shows a "Switch to Chrome" banner, promo popups, and an "Add to Chrome" button
-/// to non-Chrome browsers. Kiosy Browser has its own "Install in Kiosy Browser" button in the address box, so all of those are
-/// hidden to keep the store page clean and the identity Kiosy Browser's.
+/// to non-Chrome browsers. Madify has its own "Install in Madify" button in the address box, so all of those are
+/// hidden to keep the store page clean and the identity Madify's.
 const STOREFIX: &str = r#"(()=>{try{
 if(!/(^|\.)chromewebstore\.google\.com$/.test(location.hostname))return;
-// The "Add to Chrome" button, in any language, opens Kiosy Browser's installation. Without this the web engine
+// The "Add to Chrome" button, in any language, opens Madify's installation. Without this the web engine
 // shows its own dialog, which says Microsoft Edge.
 addEventListener('click',e=>{
   const b=e.target.closest&&e.target.closest('button,[role=button]');
   if(!b||!/chrome/i.test(b.innerText||'')||!/\/detail\//.test(location.pathname)||!window.chrome||!chrome.webview)return;
-  e.preventDefault();e.stopImmediatePropagation();chrome.webview.postMessage({__Kiosy Browser_add:true});
+  e.preventDefault();e.stopImmediatePropagation();chrome.webview.postMessage({__madify_add:true});
 },true);
 const BAD=['switch to chrome','get chrome','choose chrome','download chrome','install chrome','available on chrome','to add this extension','chuyển sang chrome','tải chrome','cài đặt chrome','beralih ke chrome','unduh chrome','cambiar a chrome','descargar chrome','切换到 chrome','下载 chrome'];
 const bad=s=>{s=(s||'').toLowerCase();return BAD.some(b=>s.includes(b))};
@@ -1357,7 +1978,7 @@ fn private_bytes(pid: u32) -> Option<u64> {
 
 /// Process names and their private memory (the same number as the Memory column in Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
-    let mut out = vec![("Aplikasi Kiosy Browser (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
+    let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
     let Some(list) = env
         .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
         .and_then(|e| unsafe { e.GetProcessInfos().ok() })

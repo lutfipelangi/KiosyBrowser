@@ -540,7 +540,7 @@ fn main() {
         .flatten()
         .find_map(|d| std::fs::read_to_string(d.join("pengaturan.json")).ok())
         .and_then(|t| t.split("\"lang\":").nth(1)?.trim_start().chars().next()?.to_digit(10))
-        .unwrap_or(0) as usize;
+        .map_or_else(lang::first, |n| n as usize);
     lang::set(lang);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

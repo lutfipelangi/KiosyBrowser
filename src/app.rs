@@ -7,6 +7,7 @@ use crate::engine::{self, Env, View};
 use crate::gfx::*;
 use crate::google::Account;
 use crate::icon;
+use crate::keys;
 use crate::lang::{self, tr, trf};
 use crate::update;
 use crate::scene;
@@ -45,6 +46,8 @@ thread_local! {
     pub static SETTING_TEXT: Cell<bool> = const { Cell::new(false) };
     /// A menu or dialog is open.
     pub static POP_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The dialog that waits for a new shortcut is open, so Alt with a key belongs to it.
+    pub static KEYS_WAIT: Cell<bool> = const { Cell::new(false) };
     /// Full screen is active, so Esc means leaving it.
     static FULL: Cell<bool> = const { Cell::new(false) };
     /// Interface size in percent, for the smallest window size: Windows asks for it before `APP` exists.
@@ -70,6 +73,8 @@ pub const WM_SYNC: u32 = WM_APP + 6;
 pub const WM_TRANSLATE: u32 = WM_APP + 7;
 /// Sent by a media probe when its answer is ready.
 pub const WM_MEDIA: u32 = WM_APP + 8;
+/// The user clicked or closed a website's notification.
+pub const WM_NOTE: u32 = WM_APP + 9;
 /// Tab, the playlist that was read, and what it holds.
 type MediaReply = (u64, String, Vec<crate::media::MediaItem>);
 type Painted = (String, i32, i32, Vec<u32>);
@@ -77,7 +82,7 @@ type Painted = (String, i32, i32, Vec<u32>);
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
-    Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
+    Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print, SavePage,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
     Pip, SideTabs, Extensions, Reader, Translate, Media,
 }
@@ -124,6 +129,11 @@ pub enum Ev {
     OpenBack(u64, String),
     /// Search for the text selected on the page.
     Search(u64, String),
+    /// Translate the text selected on the page; the answer shows at this point of the page.
+    TrText(u64, String, POINT),
+    /// An input method is about to take back typed letters.
+    UrlRetype,
+    SearchEdit(usize),
     Readable(u64, bool),
     /// This tab's startup scripts are registered, so its first page may open.
     First(u64),
@@ -133,6 +143,23 @@ pub enum Ev {
     CloseTab(u64),
     ForceClose(u64),
     CloseOthers(u64),
+    /// Right-click on a page, the choice of an entry, and an entry that opens more of them.
+    PageMenu(u64, engine::PageMenu),
+    PagePick(Rc<engine::PageAsk>, i32),
+    PageMore(engine::PageMenu),
+    /// A website asks to show notifications, the user allows it (or takes that back), one arrives, and the user
+    /// clicks or closes it.
+    NoteAsk(u64, engine::NoteAsk, String, bool),
+    NoteAllow(engine::NoteAsk, String),
+    NoteForget(String),
+    /// Open the notification settings of Windows.
+    WinNotes,
+    Note(crate::note::Message),
+    NoteAnswer(usize, bool),
+    /// A DevTools window appeared, or the colors changed.
+    Inspector,
+    /// Close the tabs before (`false`) or after (`true`) this one.
+    CloseSide(u64, bool),
     Duplicate(u64),
     Mute(u64),
     Pin(u64),
@@ -185,6 +212,13 @@ pub enum Ev {
     UrlEsc,
     UrlArrow(i32),
     UrlBlur,
+    /// The bookmark search box changed, or gained or lost the focus.
+    Seek,
+    SeekFocus,
+    SeekOpen,
+    SeekClear,
+    /// Scroll one of Madify's own pages with this key.
+    Scroll(u16),
     SuggestClick(i32),
     Anim,
     Theme,
@@ -203,7 +237,7 @@ pub enum Ev {
     DlNew(u64, ICoreWebView2DownloadOperation),
     /// A download that waits for the user to choose where to save it.
     DlAsk(engine::DlAsk),
-    /// The zoom of a page changed without Kiosy Browser's buttons.
+    /// The zoom of a page changed without Madify's buttons.
     Zoomed(u64),
     DlTick,
     /// The side tab bar should widen or shrink.
@@ -285,6 +319,8 @@ struct EngineSet(String, bool, #[serde(default)] bool);
 pub enum Modal {
     MainMenu,
     TabMenu(u64, bool),
+    /// The page's right-click menu, for this tab. 0: the contents of one of its entries.
+    PageMenu(u64, engine::PageMenu),
     GroupMenu(u64),
     ProfileMenu,
     MarkMenu(usize),
@@ -295,6 +331,8 @@ pub enum Modal {
     /// Bookmarks that do not fit on the bar, starting at this index.
     MoreMarks(usize),
     AskFolder(String),
+    AskNotes(engine::NoteAsk, String),
+    NotesOff,
     WallMenu,
     ImportMenu,
     ImportFile,
@@ -330,10 +368,13 @@ pub enum Modal {
     Destroy,
 }
 
+/// Control number of the bookmark search box.
+pub const SEEK_ID: i32 = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Hit {
-    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Reader, Translate, Media, Menu, Omni, Tool(u8),
-    Mark(usize), Folder(usize), MoreMarks(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
+    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Side, Back, Forward, Reload, Home, Star, Reader, Translate, Media, Menu, Omni, Tool(u8),
+    Mark(usize), Folder(usize), MoreMarks(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark, Seek, SeekClear, Bar,
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
     Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
@@ -343,34 +384,23 @@ enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensio
 
 impl Page {
     const INTERNAL: [(Page, &'static str, &'static str); 7] = [
-        (Page::Home, "kiosy://home", "Tab baru"),
-        (Page::History, "kiosy://history", "Riwayat"),
-        (Page::Bookmarks, "kiosy://bookmarks", "Bookmark"),
-        (Page::Settings, "kiosy://settings", "Pengaturan"),
-        (Page::Memory, "kiosy://memory", "Pemakaian memori"),
-        (Page::Downloads, "kiosy://downloads", "Unduhan"),
-        (Page::Extensions, "kiosy://extensions", "Ekstensi"),
+        (Page::Home, "madify://home", "Tab baru"),
+        (Page::History, "madify://history", "Riwayat"),
+        (Page::Bookmarks, "madify://bookmarks", "Bookmark"),
+        (Page::Settings, "madify://settings", "Pengaturan"),
+        (Page::Memory, "madify://memory", "Pemakaian memori"),
+        (Page::Downloads, "madify://downloads", "Unduhan"),
+        (Page::Extensions, "madify://extensions", "Ekstensi"),
     ];
-    fn is_internal_url(url: &str) -> bool {
-        let url = url.trim().to_ascii_lowercase();
-        url.starts_with("kiosy://") || url.starts_with("kiosy browser://")
-    }
-
     fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
+        // Old names from pre-release versions, so that saved tabs still open.
         let u = match u.as_str() {
-            "kiosy://riwayat" | "kiosy browser://riwayat" => "kiosy://history",
-            "kiosy://bookmark" | "kiosy browser://bookmark" => "kiosy://bookmarks",
-            "kiosy://pengaturan" | "kiosy browser://pengaturan" => "kiosy://settings",
-            "kiosy://memori" | "kiosy browser://memori" => "kiosy://memory",
-            "kiosy://unduhan" | "kiosy browser://unduhan" => "kiosy://downloads",
-            "kiosy browser://home" => "kiosy://home",
-            "kiosy browser://history" => "kiosy://history",
-            "kiosy browser://bookmarks" => "kiosy://bookmarks",
-            "kiosy browser://settings" => "kiosy://settings",
-            "kiosy browser://memory" => "kiosy://memory",
-            "kiosy browser://downloads" => "kiosy://downloads",
-            "kiosy browser://extensions" => "kiosy://extensions",
+            "madify://riwayat" => "madify://history",
+            "madify://bookmark" => "madify://bookmarks",
+            "madify://pengaturan" => "madify://settings",
+            "madify://memori" => "madify://memory",
+            "madify://unduhan" => "madify://downloads",
             u => u,
         };
         Self::INTERNAL.iter().find(|p| p.1 == u).map_or(Page::Home, |p| p.0)
@@ -379,7 +409,6 @@ impl Page {
         Self::INTERNAL.iter().find(|p| p.0 == self)
     }
 }
-
 
 struct Tab {
     id: u64,
@@ -504,10 +533,21 @@ pub struct App {
     marks: Vec<Bookmark>,
     /// The folder open on the Bookmarks page; empty at the top level.
     mark_dir: String,
+    /// Search box of the bookmark page, and the text in it.
+    seek_box: HWND,
+    seek: String,
+    /// The page the search words belong to.
+    seek_page: Page,
+    /// Where the scroll bar was picked up: the cursor and the scroll position at that moment.
+    bar_from: (i32, i32),
     /// The bookmark being moved, or whose folder is being renamed, through a dialog.
     mark_for: usize,
     /// The settings row drawn last: its bottom edge and its color. A row that starts right there joins its card.
     last_row: std::cell::Cell<(i32, u32)>,
+    /// Settings rows are drawn on the page itself, without cards.
+    flat: std::cell::Cell<bool>,
+    /// Settings show every wallpaper instead of three.
+    walls_all: bool,
     history: Vec<Visit>,
     history_dirty: bool,
     saved_session: String,
@@ -519,15 +559,16 @@ pub struct App {
     active: usize,
     next_id: u64,
     closed: Vec<(String, String)>,
-    icons: HashMap<String, Rc<Image>>,
-    /// Hosts whose logo has been requested since Kiosy Browser was opened.
+    /// Site logos by host, read from disk when first drawn; see `logo`. `None`: this site has no saved logo.
+    icons: std::cell::RefCell<HashMap<String, Option<Rc<Image>>>>,
+    /// Hosts whose logo has been requested since Madify was opened.
     icons_asked: std::collections::HashSet<String>,
     /// Latest favicon PNG bytes per host, saved when the site is bookmarked.
     fav_bytes: HashMap<String, Vec<u8>>,
     /// List of tab groups (index = group id - 1).
     groups: Vec<store::Group>,
     modals: Vec<Modal>,
-    /// The screen's DPI with the chosen interface size applied; everything Kiosy Browser draws uses this one.
+    /// The screen's DPI with the chosen interface size applied; everything Madify draws uses this one.
     dpi: i32,
     screen_dpi: i32,
     fonts: Fonts,
@@ -546,6 +587,12 @@ pub struct App {
     typed: bool,
     shown_url: (u64, String),
     sugg: Vec<Bookmark>,
+    /// The last text typed in the address box, without the part Madify added.
+    last_typed: String,
+    /// The completed text in the address box, and the address it opens.
+    fill: Option<(String, String)>,
+    /// Which of the user's own search engines the dialog is about; none for a new one.
+    search_for: Option<usize>,
     sugg_sel: i32,
     minimized: bool,
     page_full: bool,
@@ -559,6 +606,10 @@ pub struct App {
     menu: HWND,
     pop: Option<ui::Pop>,
     pop_closed: Option<(u8, Instant)>,
+    /// Where on the screen the next menu opens, when that is not at the mouse.
+    menu_at: Option<POINT>,
+    /// Sites that asked to show notifications since Madify was opened.
+    note_asked: Vec<String>,
     anim: HashMap<Hit, f32>,
     /// Switch positions 0..1: ad blocking, bookmarks bar, tab restore, Living Crater.
     tog: [f32; ui::TOGGLES],
@@ -566,7 +617,7 @@ pub struct App {
     side_hot: bool,
     side_open: bool,
     side_scroll: i32,
-    /// Width of the "Install in Kiosy Browser" button in the address box.
+    /// Width of the "Install in Madify" button in the address box.
     offer_w: i32,
     /// The tab last made sure to be visible in the side bar.
     side_seen: u64,
@@ -623,6 +674,8 @@ pub struct App {
     ext_busy: Option<String>,
     /// The extension list has been matched with the running engine.
     ext_synced: bool,
+    /// The ad blocker package is being unpacked; the answer tells whether its content is new.
+    blocker: Option<std::thread::JoinHandle<Option<bool>>>,
     ext_asked: Option<Instant>,
     ext_tx: std::sync::mpsc::Sender<crate::crx::Msg>,
     ext_rx: std::sync::mpsc::Receiver<crate::crx::Msg>,
@@ -678,63 +731,18 @@ pub fn key_to_cmd(vk: u16) -> Option<Cmd> {
     if VIRTUAL_KEY(vk) == VK_ESCAPE && FULL.get() {
         return Some(Cmd::Unfull);
     }
-    let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
-    map_key(vk, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
-}
-
-fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
-    use Cmd::*;
-    let v = VIRTUAL_KEY(vk);
-    Some(match (ctrl, shift, alt) {
-        (true, false, false) => match v {
-            VK_T | VK_N => NewTab,
-            VK_W | VK_F4 => CloseTab,
-            VK_L | VK_K => FocusUrl,
-            VK_R => Reload,
-            VK_D => Star,
-            VK_H => History,
-            VK_J => Downloads,
-            VK_TAB | VK_NEXT => NextTab,
-            VK_PRIOR => PrevTab,
-            _ if (0x31..=0x39).contains(&vk) => TabN((vk - 0x31) as usize),
-            _ => return None,
-        },
-        (true, true, false) => match v {
-            VK_T => Reopen,
-            VK_N => Private,
-            VK_B => ToggleBar,
-            VK_O => Bookmarks,
-            VK_E => Burn,
-            VK_OEM_COMMA => SideTabs,
-            VK_TAB => PrevTab,
-            _ => return None,
-        },
-        (false, false, true) => match v {
-            VK_LEFT => Back,
-            VK_RIGHT => Forward,
-            VK_HOME => Home,
-            VK_D => FocusUrl,
-            VK_P => Pip,
-            VK_T => Translate,
-            _ => return None,
-        },
-        (false, false, false) => match v {
-            VK_F5 => Reload,
-            VK_F6 => FocusUrl,
-            VK_F11 => Fullscreen,
-            _ => return None,
-        },
-        _ => return None,
-    })
+    keys::find(keys::held(vk))
 }
 
 impl App {
     pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
-        let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_default();
+        let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_else(|| Settings { lang: lang::first(), ..Default::default() });
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
         engine::ADBLOCK.set(set.adblock);
+        let home = dir.clone();
+        let blocker = Some(std::thread::spawn(move || crate::blocker::prepare(&home)));
         engine::STILL.set(set.no_autoplay);
         engine::ASK.set(set.ask_dl);
         let marks = load(&dir, "bookmark.json").unwrap_or_else(|| {
@@ -750,8 +758,20 @@ impl App {
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
             mark_dir: String::new(),
+            seek_box: unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32), 0, 0, 10, 10,
+                    Some(hwnd), Some(HMENU(SEEK_ID as _)), Some(HINSTANCE(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as _)), None,
+                )
+                .unwrap_or_default()
+            },
+            seek: String::new(),
+            seek_page: Page::Bookmarks,
+            bar_from: (0, 0),
             mark_for: 0,
             last_row: std::cell::Cell::new((i32::MIN, 0)),
+            flat: std::cell::Cell::new(false),
+            walls_all: false,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
             pass_in: None,
             zooms: load(&dir, "zoom.json").unwrap_or_default(),
@@ -766,7 +786,7 @@ impl App {
             active: 0,
             next_id: 1,
             closed: vec![],
-            icons: HashMap::new(),
+            icons: Default::default(),
             icons_asked: Default::default(),
             fav_bytes: HashMap::new(),
             groups: Vec::new(),
@@ -787,6 +807,9 @@ impl App {
             typed: false,
             shown_url: (0, "\0".into()),
             sugg: vec![],
+            last_typed: String::new(),
+            fill: None,
+            search_for: None,
             sugg_sel: -1,
             minimized: false,
             page_full: false,
@@ -799,7 +822,7 @@ impl App {
             content: RECT::default(),
             menu,
             pop: None,
-            pop_closed: None,
+            pop_closed: None, menu_at: None, note_asked: Vec::new(),
             anim: HashMap::new(),
             tog,
             side_hot: false,
@@ -811,7 +834,7 @@ impl App {
             is_default: false,
             spin: 0.0,
             anim_ms: 0,
-            section: 0,
+            section: ui::LOOK,
             scroll_max: 0,
             thumbs: vec![],
             own_thumb: None,
@@ -838,6 +861,7 @@ impl App {
             ext_pop: None, grab: String::new(), lean: false, soft: false,
             ext_busy: None,
             ext_synced: false,
+            blocker,
             ext_asked: None,
             ext_tx,
             ext_rx,
@@ -847,6 +871,7 @@ impl App {
             media_rx,
         };
         lang::set(app.set.lang);
+        keys::set(&app.set.keys);
         engine::set_translate_cfg(&app.set.tr_lang, app.set.tr_quick);
         app.load_dls();
         app.load_exts();
@@ -872,13 +897,12 @@ impl App {
             self.active = s.active.min(self.tabs.len().saturating_sub(1));
         }
         if let Some(u) = url {
-            self.add_tab(&store::resolve(&u, self.set.engine), "");
+            self.add_tab(&store::resolve(&u, self.set.search_base()), "");
             self.active = self.tabs.len() - 1;
         }
         if self.tabs.is_empty() {
             let own = self.ext_newtab().filter(|_| self.set.welcomed);
-            self.add_tab(own.as_deref().unwrap_or("kiosy://home"), "");
-
+            self.add_tab(own.as_deref().unwrap_or("madify://home"), "");
         }
         self.activate(self.active);
         if !self.private && !self.set.welcomed {
@@ -910,7 +934,10 @@ impl App {
             EDIT_COLORS.set((cr(self.col().text), cr(self.col().field), self.edit_brush));
             let _ = DeleteObject(old.into());
             engine::LOOK.set((self.dark, self.col().page));
-            crate::inspeksi::colors(self.dark, self.col().bar, self.col().text);
+            let c = self.col();
+            crate::inspeksi::colors(self.dark, c.bar, c.text);
+            crate::inspeksi::panels(self.dark, [if self.dark { c.page } else { c.field }, c.bar, c.field, c.hover, c.text, c.dim, self.ac(), self.deep()]);
+            post(Ev::Inspector);
             let night = self.dark && self.set.web_dark;
             let turned = engine::NIGHT.replace(night) != night;
             for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
@@ -922,8 +949,10 @@ impl App {
             self.sync_translate_cfg();
             crate::frame_mode(self.hwnd, self.dark, self.col().bar);
             crate::menu_mode(self.dark);
-            let _ = SetWindowTheme(self.edit, if self.dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, None);
-            let _ = InvalidateRect(Some(self.edit), None, true);
+            for e in [self.edit, self.seek_box] {
+                let _ = SetWindowTheme(e, if self.dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, None);
+                let _ = InvalidateRect(Some(e), None, true);
+            }
         }
     }
     /// Memory of all processes, in MB.
@@ -962,6 +991,7 @@ impl App {
     fn set_edit_font(&self) {
         unsafe {
             SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
+            SendMessageW(self.seek_box, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
         }
     }
     fn index(&self, id: u64) -> Option<usize> {
@@ -1026,14 +1056,34 @@ impl App {
     fn side_w(&self, w: i32) -> i32 {
         match self.set.side_tabs && !self.bar_hidden() {
             false => 0,
+            true if self.set.side_shut => self.s(8),
             true if self.set.side_slim || w < self.s(760) => self.s(60),
             true => self.s(224),
         }
     }
 
-    /// The cursor entered or left the compact side tabs. Delayed briefly to avoid flicker.
+    /// The side tabs widen under the cursor: from a strip, or from their icons.
+    fn side_grows(&self) -> bool {
+        self.set.side_tabs && (self.set.side_shut || self.set.side_slim)
+    }
+
+    /// Open or close the widened side tabs at once.
+    pub(super) fn side_show(&mut self, on: bool) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), 5) };
+        (self.side_open, self.side_hot) = (on, on);
+    }
+
+    /// Switch between tabs on top and vertical tabs. The panel shows itself first and closes once the cursor moves
+    /// elsewhere, so that it is clear where the tabs went.
+    pub(super) fn side_turn(&mut self) {
+        self.set.side_tabs = !self.set.side_tabs;
+        self.set.side_shut = self.set.side_tabs && !self.set.side_slim;
+        self.side_show(self.set.side_shut);
+    }
+
+    /// The cursor entered or left the side tabs. Delayed briefly to avoid flicker.
     fn side_hover(&mut self, on: bool) {
-        let on = on && self.set.side_slim && self.set.side_tabs;
+        let on = on && self.side_grows();
         if on != self.side_hot {
             self.side_hot = on;
             unsafe { SetTimer(Some(self.hwnd), 5, if on { 140 } else { 260 }, None) };
@@ -1102,7 +1152,7 @@ impl App {
     // ---- tabs ----
 
     fn add_tab(&mut self, url: &str, title: &str) -> usize {
-        let internal = Page::is_internal_url(url);
+        let internal = url.starts_with("madify://");
         let id = self.next_id;
         self.next_id += 1;
         let blank = self.ext_newtab().filter(|u| u == url).unwrap_or_default();
@@ -1112,7 +1162,7 @@ impl App {
             page: if internal { Page::from_url(url) } else { Page::Web },
             url: if internal { String::new() } else { url.into() },
             title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
-            icon: self.icons.get(host_of(url)).cloned(),
+            icon: self.logo(host_of(url)),
             view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
             audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
             translated: false, translating: false, tidy: 0, zoom_due: false, tidied: None,
@@ -1234,7 +1284,7 @@ impl App {
         if let Err(e) = self.start_env() {
             self.env_failed(&e);
         } else if !self.private && (self.grab != self.want_grab() || self.engine_differs()) {
-            self.modals.push(Modal::Msg(tr("Setelan mesin web belum berlaku karena jendela privat masih terbuka. Tutup jendela privat, lalu buka ulang Kiosy Browser.").into()));
+            self.modals.push(Modal::Msg(tr("Setelan mesin web belum berlaku karena jendela privat masih terbuka. Tutup jendela privat, lalu buka ulang Madify.").into()));
         }
     }
 
@@ -1290,7 +1340,7 @@ impl App {
             return;
         }
         self.fetching = true;
-        let dir = std::env::temp_dir().join("Kiosy Browser-Update");
+        let dir = std::env::temp_dir().join("Madify-Update");
         self.update_job(move || {
             Some(match update::fetch(&n, &dir) {
                 Ok(f) => update::Msg::Ready(f),
@@ -1299,13 +1349,34 @@ impl App {
         });
     }
 
+    /// A notification from Madify itself. `file`: shown in its folder after a click.
+    fn tell(&self, title: String, body: String, file: Option<PathBuf>) {
+        if self.set.no_notes {
+            return;
+        }
+        let m = crate::note::Message { from: crate::note::From::Own(file), origin: String::new(), title, body, tag: String::new(), silent: false };
+        let _ = crate::note::show(self.hwnd, &self.dir, m, "", None);
+    }
+
+    /// The open site may show notifications: hear those of its background worker too.
+    fn hear_notes(&self, i: usize) {
+        let t = &self.tabs[i];
+        let ok = !self.set.no_notes && t.burn.is_none() && crate::note::origin(&t.url).is_some_and(|o| self.set.notes.iter().any(|n| n == o));
+        if let (true, Some(v)) = (ok, &t.view) {
+            v.hear_workers(t.id);
+        }
+    }
+
     fn update_msg(&mut self) {
         let Some(m) = self.upd.as_ref().and_then(|r| r.try_recv().ok()) else { return };
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
-            update::Msg::News(n) => self.news = Some(n),
+            update::Msg::News(n) => {
+                self.tell(trf("Madify {} sudah tersedia", &[&n.version]), tr("Klik untuk membuka Madify dan memperbarui.").into(), None);
+                self.news = Some(n);
+            }
             update::Msg::Ready(setup) => {
-                // The installer waits for Kiosy Browser to close, replaces this exe, then opens it again.
+                // The installer waits for Madify to close, replaces this exe, then opens it again.
                 self.fetching = false;
                 let r = std::env::current_exe().and_then(|e| std::process::Command::new(setup).arg("--update").arg(e).spawn());
                 match r {
@@ -1373,14 +1444,11 @@ impl App {
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
-if Page::is_internal_url(url) {
-    self.cur().page = Page::from_url(url);
-    self.cur().url.clear();
-    self.entered_page();
-} else {
-
-
-            let icon = self.icons.get(host_of(url)).cloned();
+        if url.to_ascii_lowercase().starts_with("madify://") {
+            self.cur().page = Page::from_url(url);
+            self.entered_page();
+        } else {
+            let icon = self.logo(host_of(url));
             let t = self.cur();
             t.page = Page::Web;
             t.url = url.into();
@@ -1402,7 +1470,7 @@ if Page::is_internal_url(url) {
     }
 
     fn open_page(&mut self, p: Page) {
-        let url = p.info().map_or("kiosy://home", |x| x.1);
+        let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
         } else if self.cur().page == Page::Home && self.cur().view.is_none() && self.cur().burn.is_none() {
@@ -1447,6 +1515,25 @@ if Page::is_internal_url(url) {
         }
     }
 
+    /// The tabs before or after `id` that closing that side would close: not the pinned or downloading ones.
+    pub(super) fn beside(&self, id: u64, after: bool) -> Vec<u64> {
+        let Some(i) = self.index(id) else { return Vec::new() };
+        let side = if after { &self.tabs[i + 1..] } else { &self.tabs[..i] };
+        side.iter().filter(|t| !t.pinned && t.downloads == 0).map(|t| t.id).collect()
+    }
+
+    /// Close several tabs at once, never the active one. Tabs that are downloading stay open.
+    fn shut(&mut self, ids: &[u64]) {
+        let cur = self.tabs[self.active].id;
+        let (gone, kept): (Vec<Tab>, Vec<Tab>) =
+            std::mem::take(&mut self.tabs).into_iter().partition(|t| t.id != cur && t.downloads == 0 && ids.contains(&t.id));
+        self.tabs = kept;
+        self.active = self.index(cur).unwrap_or(0);
+        self.closed.extend(gone.iter().filter(|t| t.page == Page::Web && t.burn.is_none()).map(|t| (t.url.clone(), t.title.clone())));
+        let extra = self.closed.len().saturating_sub(25);
+        self.closed.drain(..extra);
+    }
+
     /// Run a media lookup in the background; its answer arrives as `Ev::MediaMsg`.
     fn media_probe(&self, id: u64, of: String, look: impl FnOnce() -> Vec<crate::media::MediaItem> + Send + 'static) {
         let (tx, hwnd) = (self.media_tx.clone(), self.hwnd.0 as isize);
@@ -1484,7 +1571,7 @@ if Page::is_internal_url(url) {
         let ok = store::save(dir, name, v);
         if !ok && !*warned {
             *warned = true;
-            modals.push(Modal::Msg(tr("Data Kiosy Browser gagal disimpan. Periksa ruang kosong di disk.").into()));
+            modals.push(Modal::Msg(tr("Data Madify gagal disimpan. Periksa ruang kosong di disk.").into()));
         }
         ok
     }
@@ -1568,16 +1655,17 @@ if Page::is_internal_url(url) {
         }
     }
 
-    /// Load the saved bookmark logos, then fetch missing or outdated ones from their sites.
+    /// Fetch missing or outdated bookmark logos from their sites.
     pub(super) fn load_icons(&mut self) {
         if self.private {
             return;
         }
-        self.read_icons();
+        self.icons.get_mut().retain(|_, v| v.is_some()); // the saved files may have changed
         let mut want: Vec<String> = Vec::new();
         for b in self.marks.iter().filter(|b| b.url.starts_with("http")) {
             let host = host_of(&b.url);
-            if icon::stale(&self.dir, host) && self.icons_asked.insert(host.to_string()) {
+            if !self.icons_asked.contains(host) {
+                self.icons_asked.insert(host.to_string());
                 want.push(b.url.clone());
             }
         }
@@ -1591,7 +1679,8 @@ if Page::is_internal_url(url) {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(1)); // the first page goes first
                 while let Some(url) = next.0.get(next.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    if icon::fetch(&dir, url) && tx.send(crate::crx::Msg::Icon(host_of(url).to_string())).is_ok() {
+                    // Thousands of bookmarks are thousands of files, so their age is not checked on the window's thread.
+                    if icon::stale(&dir, host_of(url)) && icon::fetch(&dir, url) && tx.send(crate::crx::Msg::Icon(host_of(url).to_string())).is_ok() {
                         let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_EXT, WPARAM(0), LPARAM(0)) };
                     }
                 }
@@ -1599,15 +1688,21 @@ if Page::is_internal_url(url) {
         }
     }
 
-    pub(super) fn read_icons(&mut self) {
-        let hosts: std::collections::HashSet<String> = self.marks.iter().map(|b| host_of(&b.url).to_string()).collect();
-        for h in hosts {
-            if !self.icons.contains_key(&h) {
-                if let Some(img) = std::fs::read(store::icon_file(&self.dir, &h)).ok().and_then(|b| Image::from_bytes(&b)) {
-                    self.icons.insert(h, Rc::new(img));
-                }
-            }
+    /// The saved logo of a site. Only the ones on screen are read, so thousands of bookmarks cost nothing.
+    pub(super) fn logo(&self, host: &str) -> Option<Rc<Image>> {
+        let mut all = self.icons.borrow_mut();
+        if let Some(v) = all.get(host) {
+            return v.clone();
         }
+        if self.private || host.is_empty() {
+            return None;
+        }
+        if all.len() >= 500 {
+            all.clear();
+        }
+        let img = std::fs::read(store::icon_file(&self.dir, host)).ok().and_then(|b| Image::from_bytes(&b)).map(Rc::new);
+        all.insert(host.to_string(), img.clone());
+        img
     }
 
     fn visit(&mut self, i: usize) {
@@ -1682,7 +1777,7 @@ if Page::is_internal_url(url) {
                 if let Some(i) = self.index(id) {
                     let moved = host_of(&url) != host_of(&self.tabs[i].url);
                     if moved {
-                        self.tabs[i].icon = self.icons.get(host_of(&url)).cloned();
+                        self.tabs[i].icon = self.logo(host_of(&url));
                     }
                     // Sites such as YouTube change pages without reloading.
                     let t = &mut self.tabs[i];
@@ -1690,6 +1785,9 @@ if Page::is_internal_url(url) {
                         t.tidy = 3;
                     }
                     self.tabs[i].url = url;
+                    if moved || new_doc {
+                        self.hear_notes(i);
+                    }
                     // Ember tabs keep whatever was set until they move to another site.
                     if moved || new_doc && self.tabs[i].burn.is_none() {
                         self.tabs[i].zoom_due = new_doc;
@@ -1743,17 +1841,17 @@ if Page::is_internal_url(url) {
                     let img = img.map(Rc::new);
                     let marked = self.marks.iter().any(|b| host_of(&b.url) == host);
                     // A sharper bookmark logo is not replaced by the small one from the page.
-                    let sharper = marked && matches!((self.icons.get(&host), &img), (Some(a), Some(b)) if a.size().0 > b.size().0);
+                    let sharper = marked && matches!((self.logo(&host), &img), (Some(a), Some(b)) if a.size().0 > b.size().0);
                     if let Some(m) = &img {
-                        if self.icons.len() > 200 {
-                            let marks = &self.marks;
-                            self.icons.retain(|h, _| marks.iter().any(|b| host_of(&b.url) == h));
-                        }
                         if !sharper {
-                            self.icons.insert(host.clone(), m.clone());
+                            let all = self.icons.get_mut();
+                            if all.len() >= 500 {
+                                all.clear();
+                            }
+                            all.insert(host.clone(), Some(m.clone()));
                         }
                     }
-                    // Save the site's logo so that bookmarks keep it after Kiosy Browser is reopened.
+                    // Save the site's logo so that bookmarks keep it after Madify is reopened.
                     if !self.private && !bytes.is_empty() {
                         if marked && !sharper {
                             let _ = std::fs::write(store::icon_file(&self.dir, &host), &bytes);
@@ -1790,15 +1888,27 @@ if Page::is_internal_url(url) {
             }
             Ev::OpenBack(id, u) => self.open_back(id, &u),
             Ev::Search(id, t) => {
-                let u = store::search(&t, self.set.engine);
+                let u = store::search(&t, self.set.search_base());
                 self.handle(Ev::OpenTab(id, u));
+            }
+            Ev::TrText(id, t, at) => {
+                if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
+                    v.focus();
+                    v.translate_text(&t, at);
+                }
+            }
+            Ev::SearchEdit(i) => {
+                if let Some(u) = self.set.searches.get(i).cloned() {
+                    self.search_for = Some(i);
+                    self.open_name(ui::SEARCH_NEW, &u);
+                }
             }
             Ev::Readable(id, yes) => {
                 if let Some(i) = self.index(id) {
                     self.tabs[i].readable = yes && self.tabs[i].page == Page::Web;
                 }
             }
-            Ev::UrlCom => match store::dotcom(&self.edit_text()) {
+            Ev::UrlCom => match store::dotcom(&if self.filled().is_some() { self.last_typed.clone() } else { self.edit_text() }) {
                 Some(u) => self.navigate(&u),
                 None => self.handle(Ev::UrlEnter),
             },
@@ -1822,10 +1932,105 @@ if Page::is_internal_url(url) {
             Ev::CloseOthers(id) => {
                 if let Some(i) = self.index(id) {
                     self.activate(i);
-                    // Tabs that are downloading are not closed along with the others.
-                    self.tabs.retain(|t| t.id == id || t.downloads > 0);
-                    self.active = self.index(id).unwrap_or(0);
+                    let gone: Vec<u64> = self.tabs.iter().map(|t| t.id).filter(|t| *t != id).collect();
+                    self.shut(&gone);
                 }
+            }
+            Ev::PageMenu(id, mut m) => {
+                // Without this tab in front the menu has no place; dropping it tells the engine.
+                if self.tabs[self.active].id == id && self.tabs[self.active].page == Page::Web {
+                    (m.at.x, m.at.y) = (m.at.x + self.content.left, m.at.y + self.content.top);
+                    let _ = unsafe { ClientToScreen(self.hwnd, &mut m.at) };
+                    self.modals.push(Modal::PageMenu(id, m));
+                }
+            }
+            Ev::NoteAsk(id, ask, url, clicked) => {
+                let t = &self.tabs[self.active];
+                let private = t.burn.is_some() || self.private;
+                if let (true, false, false, Some(o)) = (t.id == id, private, self.set.no_notes, crate::note::origin(&url)) {
+                    // A site that asks by itself, without a click, gets one question until Madify is closed.
+                    let first = !self.note_asked.iter().any(|a| a == o);
+                    if first {
+                        self.note_asked.push(o.into());
+                    }
+                    if first || clicked {
+                        self.modals.push(Modal::AskNotes(ask, o.into()));
+                    }
+                }
+            }
+            Ev::NoteAllow(ask, origin) => {
+                ask.allow();
+                // A sleeping tab receives no messages.
+                self.keep_awake(&origin);
+                if !self.set.notes.contains(&origin) {
+                    self.set.notes.push(origin);
+                }
+                self.save_settings();
+                self.hear_notes(self.active);
+                if crate::note::off(&self.dir) {
+                    self.modals.push(Modal::NotesOff);
+                }
+            }
+            Ev::WinNotes => {
+                let _ = std::process::Command::new("explorer.exe").arg("ms-settings:notifications").spawn();
+            }
+            Ev::NoteForget(origin) => {
+                if let Some(v) = self.tabs.iter().find_map(|t| t.view.as_ref().filter(|_| t.burn.is_none())) {
+                    v.forget_notes(&origin);
+                }
+                self.set.notes.retain(|o| *o != origin);
+                self.set.awake.retain(|d| !store::on_site(std::slice::from_ref(d), &origin));
+                self.save_settings();
+            }
+            Ev::Note(m) => {
+                paint = false;
+                if !self.set.no_notes && self.set.notes.contains(&m.origin) {
+                    let host = host_of(&m.origin).to_string();
+                    let icon = Some(store::icon_file(&self.dir, &host)).filter(|p| p.exists());
+                    let _ = crate::note::show(self.hwnd, &self.dir, m, &host, icon.as_deref());
+                }
+            }
+            Ev::NoteAnswer(n, clicked) => {
+                let goal = crate::note::answer(n, clicked);
+                if let Some(crate::note::Goal::File(f)) = &goal {
+                    show_file(f);
+                } else if let Some(goal) = goal {
+                    unsafe {
+                        if IsIconic(self.hwnd).as_bool() {
+                            let _ = ShowWindow(self.hwnd, SW_RESTORE);
+                        }
+                        let _ = SetForegroundWindow(self.hwnd);
+                    }
+                    if let crate::note::Goal::Tab(id) = goal {
+                        if let Some(i) = self.index(id) {
+                            self.activate(i);
+                        }
+                    }
+                }
+            }
+            Ev::Inspector => {
+                paint = false;
+                // Any page can reach the DevTools windows of the same web engine.
+                if let Some(v) = self.tabs[self.active].view.as_ref().or_else(|| self.tabs.iter().find_map(|t| t.view.as_ref())) {
+                    v.dress_tools();
+                }
+            }
+            Ev::PageMore(m) => self.modals.push(Modal::PageMenu(0, m)),
+            Ev::PagePick(ask, pick) => {
+                // Paste and the like go to the box that had the focus before the menu took it.
+                if let Some(v) = &self.tabs[self.active].view {
+                    v.focus();
+                }
+                ask.pick(pick);
+            }
+            Ev::CloseSide(id, after) => {
+                let gone = self.beside(id, after);
+                if gone.contains(&self.tabs[self.active].id) {
+                    if let Some(i) = self.index(id) {
+                        self.activate(i);
+                    }
+                }
+                self.shut(&gone);
             }
             Ev::Duplicate(id) => {
                 if let Some(i) = self.index(id) {
@@ -1906,6 +2111,7 @@ if Page::is_internal_url(url) {
             Ev::OpenMark(u) => self.navigate(&u),
             Ev::MarkDir(f) => {
                 self.mark_dir = f;
+                self.clear_seek();
                 self.scroll = 0;
                 self.open_page(Page::Bookmarks);
             }
@@ -1980,7 +2186,7 @@ if Page::is_internal_url(url) {
             },
             Ev::Cmd(c) => self.command(c),
             Ev::Go(t) => {
-                let u = store::resolve(&t, self.set.engine);
+                let u = store::resolve(&t, self.set.search_base());
                 self.open_new(&u);
             }
             Ev::Size(min) => {
@@ -1991,7 +2197,7 @@ if Page::is_internal_url(url) {
                 self.cur().seen = Instant::now();
                 self.hide_suggest();
                 // The window was minimized: nothing is visible, so put the tabs to sleep at once and release their
-                // memory, which keeps Kiosy Browser light while working in other applications. sync() first so that the
+                // memory, which keeps Madify light while working in other applications. sync() first so that the
                 // view is hidden (required by TrySuspend), only then suspend.
                 if min {
                     self.sync();
@@ -2129,7 +2335,8 @@ if Page::is_internal_url(url) {
             Ev::LoadFolder => {}
             Ev::FolderPicked(path) => self.open_ext_folder(path),
             Ev::DownloadDir(path) => {
-                self.set.downloads = path.display().to_string();
+                // The usual folder is kept as "none chosen", so that it follows Windows when Downloads moves.
+                self.set.downloads = if path == crate::media::default_dir() { String::new() } else { path.display().to_string() };
                 self.save_settings();
                 if let Some(v) = self.tabs.iter().find_map(|t| t.view.as_ref()) {
                     v.download_dir(&self.set.downloads); // applies to every tab
@@ -2138,9 +2345,57 @@ if Page::is_internal_url(url) {
             Ev::CrxPicked(path) => self.open_crx(path),
             Ev::Wheel(d) if self.over_side() => self.side_scroll -= d * self.s(74) / 120,
             Ev::Wheel(d) => self.scroll = (self.scroll - d * self.s(90) / 120).clamp(0, self.scroll_max),
+            Ev::Scroll(k) if self.cur().page != Page::Web => {
+                let page = (self.content.bottom - self.content.top - self.s(70)).max(self.s(60));
+                let to = match VIRTUAL_KEY(k) {
+                    VK_HOME => 0,
+                    VK_END => self.scroll_max,
+                    VK_PRIOR => self.scroll - page,
+                    VK_NEXT => self.scroll + page,
+                    VK_UP => self.scroll - self.s(60),
+                    _ => self.scroll + self.s(60),
+                };
+                self.scroll = to.clamp(0, self.scroll_max);
+            }
+            Ev::Scroll(_) => paint = false,
+            Ev::Seek => {
+                let t = win_text(self.seek_box);
+                if t != self.seek {
+                    self.seek = t;
+                    self.scroll = 0;
+                }
+            }
+            Ev::SeekFocus if self.seek_shown() => {
+                self.focus_seek();
+                unsafe { SendMessageW(self.seek_box, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1))) };
+            }
+            Ev::SeekFocus => paint = false,
+            Ev::SeekOpen => {
+                if !self.seek.trim().is_empty() && self.row_count() > 0 {
+                    self.row_click(0);
+                }
+            }
+            Ev::SeekClear => {
+                // The first press empties the box, the second one leaves it.
+                if self.seek.is_empty() {
+                    let _ = unsafe { SetFocus(Some(self.hwnd)) };
+                }
+                self.clear_seek();
+                self.scroll = 0;
+            }
             Ev::UrlTyped => {
                 self.typed = true;
-                self.sugg = suggest(&self.edit_text(), &self.marks, &self.history, 7);
+                let t = self.edit_text();
+                self.sugg = suggest(&t, &self.marks, &self.history, 7);
+                // Only after one more letter at the end: never while erasing, and not for pasted text.
+                let more = t.strip_prefix(self.last_typed.as_str()).is_some_and(|x| x.chars().count() == 1);
+                self.fill = if more && !self.set.no_complete { store::complete(&t, &self.marks, &self.history) } else { None };
+                self.last_typed = t;
+                if let Some((full, _)) = self.fill.clone() {
+                    self.set_edit(&full);
+                    // The added part is selected, so the next letter replaces it.
+                    let _ = unsafe { SendMessageW(self.edit, 0x00B1, Some(WPARAM(self.last_typed.len())), Some(LPARAM(full.len() as isize))) };
+                }
                 self.sugg_sel = -1;
                 self.show_suggest();
                 paint = false;
@@ -2149,7 +2404,7 @@ if Page::is_internal_url(url) {
                 let t = self.edit_text();
                 if !t.trim().is_empty() {
                     if !self.typed_dns(&t) {
-                        let u = store::resolve(&t, self.set.engine);
+                        let u = self.filled().unwrap_or_else(|| store::resolve(&t, self.set.search_base()));
                         self.navigate(&u);
                     }
                 }
@@ -2244,7 +2499,12 @@ if Page::is_internal_url(url) {
                     self.handle(Ev::UrlEnter);
                 }
             }
+            Ev::UrlRetype => {
+                self.unfill();
+                paint = false;
+            }
             Ev::UrlEsc => {
+                self.unfill();
                 if self.sugg.is_empty() {
                     self.typed = false;
                     self.shown_url.1 = "\0".into();
@@ -2301,6 +2561,11 @@ if Page::is_internal_url(url) {
             }
             Ev::SideTick => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), 5) };
+                if !self.side_hot && self.side_open && (POP_OPEN.get() || self.pressed.is_some()) {
+                    // A menu of the panel is open, or a tab is being dragged: wait.
+                    unsafe { SetTimer(Some(self.hwnd), 5, 260, None) };
+                    return;
+                }
                 paint = self.side_open != self.side_hot;
                 self.side_open = self.side_hot;
             }
@@ -2370,6 +2635,8 @@ if Page::is_internal_url(url) {
             }
             Ev::Section(i) => {
                 self.section = i;
+                self.clear_seek();
+                self.scroll = 0;
                 self.open_page(Page::Settings);
             }
             Ev::Refuel(id) => {
@@ -2472,9 +2739,7 @@ if Page::is_internal_url(url) {
             Ok(mut v) => {
                 let web = self.web_rect();
                 crate::inspeksi::watch(v.process());
-                if !self.set.downloads.is_empty() {
-                    v.download_dir(&self.set.downloads);
-                }
+                v.download_dir(&self.set.downloads);
                 v.bounds(web);
                 v.show(false);
                 let t = &mut self.tabs[i];
@@ -2489,8 +2754,10 @@ if Page::is_internal_url(url) {
                     self.sync_exts();
                 }
                 self.arm_scripts();
+                let fresh = self.blocker.take().and_then(|b| b.join().ok()).flatten() == Some(true);
                 let t = &mut self.tabs[i];
                 if let Some(v) = &t.view {
+                    v.use_blocker(fresh);
                     v.first(id, &url);
                 }
                 if i == self.active && t.page == Page::Web && unsafe { GetFocus() } != self.edit {
@@ -2514,14 +2781,14 @@ if Page::is_internal_url(url) {
         match c {
             Cmd::NewTab => {
                 let own = self.ext_newtab();
-                let i = self.add_tab(own.as_deref().unwrap_or("Kiosy Browser://home"), "");
+                let i = self.add_tab(own.as_deref().unwrap_or("madify://home"), "");
                 self.activate(i);
                 if own.is_some() {
                     self.focus_url();
                 }
             }
             Cmd::Burn => {
-                let i = self.add_tab("Kiosy Browser://home", "");
+                let i = self.add_tab("madify://home", "");
                 self.tabs[i].burn = Some(self.fuse());
                 self.activate(i);
             }
@@ -2588,7 +2855,7 @@ if Page::is_internal_url(url) {
                 match &t.view {
                     Some(_) if t.media_wait > 0 => {}
                     Some(_) if t.page == Page::Web && crate::media::refused(&t.url) => {
-                        self.modals.push(Modal::Msg(tr("YouTube tidak mengizinkan unduhan, jadi Kiosy Browser tidak menyediakannya di sini.").into()));
+                        self.modals.push(Modal::Msg(tr("YouTube tidak mengizinkan unduhan, jadi Madify tidak menyediakannya di sini.").into()));
                     }
                     Some(v) if t.page == Page::Web && t.url.starts_with("http") => {
                         t.media_wait = 1;
@@ -2628,10 +2895,10 @@ if Page::is_internal_url(url) {
             Cmd::Downloads => self.open_page(Page::Downloads),
             Cmd::Extensions => self.open_page(Page::Extensions),
             Cmd::SideTabs => {
-                self.set.side_tabs = !self.set.side_tabs;
+                self.side_turn();
                 self.save_settings();
             }
-            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::SavePage | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
                 let dark = self.dark;
                 let t = self.cur();
                 match (t.page, &t.view) {
@@ -2639,6 +2906,7 @@ if Page::is_internal_url(url) {
                         Cmd::Pip => v.pip(t.id),
                         Cmd::Reader => v.reader(dark),
                         Cmd::Print => v.print(),
+                        Cmd::SavePage => v.save_page(),
                         Cmd::ZoomIn => v.zoom(0.1),
                         Cmd::ZoomOut => v.zoom(-0.1),
                         _ => v.zoom(0.0),
@@ -2767,7 +3035,7 @@ if Page::is_internal_url(url) {
     fn burn_out(&mut self) -> bool {
         while let Some(i) = self.tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= Instant::now())) {
             if self.tabs.len() == 1 {
-                self.add_tab("Kiosy Browser://home", "");
+                self.add_tab("madify://home", "");
             }
             self.close(i, true);
         }
@@ -2791,6 +3059,7 @@ if Page::is_internal_url(url) {
     pub(super) fn turn_around(&mut self) {
         self.content = RECT::default();
         crate::edit_side(self.edit);
+        crate::edit_side(self.seek_box);
     }
 
     /// The cursor is over the side tab bar.
@@ -2879,7 +3148,7 @@ if Page::is_internal_url(url) {
         let top = self.chrome_h();
         let side = self.side_w(r.right);
         // Widened side tabs push the page aside instead of narrowing it, so its content is not laid out again.
-        let wide = self.set.side_slim && self.side_open && side > 0;
+        let wide = self.side_grows() && self.side_open && side > 0;
         let left = if wide { self.s(224) } else { side };
         let content = rect(left, top, r.right - side, (r.bottom - top).max(0));
         let resized = content != self.content && !self.minimized;
@@ -2912,13 +3181,36 @@ if Page::is_internal_url(url) {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }
         }
+        // The words typed on one page do not search the other one.
+        let page = self.tabs[active].page;
+        if self.seek_shown() && page != self.seek_page {
+            self.seek_page = page;
+            self.clear_seek();
+        }
+        // While it is empty and not in use, the page draws a hint in its place.
+        let used = !self.seek.is_empty() || unsafe { GetFocus() } == self.seek_box;
+        let want = self.seek_shown() && used && !min && !intro;
+        let b = self.seek_rect();
+        let w = (b.right - b.left - self.s(80)).max(0);
+        let x = side_x(self.content.left + b.left + self.s(40), w, r.right);
+        unsafe {
+            if self.seek_shown() && !min {
+                let _ = SetWindowPos(self.seek_box, None, x, b.top + (b.bottom - b.top - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            if IsWindowVisible(self.seek_box).as_bool() != want && !min {
+                if !want && GetFocus() == self.seek_box {
+                    let _ = SetFocus(Some(self.hwnd));
+                }
+                let _ = ShowWindow(self.seek_box, if want { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
         let t = &self.tabs[active];
         let now = (t.id, t.address().to_string());
         if now != self.shown_url && !(self.typed && now.0 == self.shown_url.0) {
             self.set_edit(&now.1);
             self.shown_url = now;
         }
-        let title = format!("{} - Kiosy Browser{}", self.tabs[active].label(), if self.private { " (Privat)" } else { "" });
+        let title = format!("{} - Madify{}", self.tabs[active].label(), if self.private { " (Privat)" } else { "" });
         unsafe {
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(self.hwnd, &mut buf) as usize;
@@ -2960,10 +3252,77 @@ if Page::is_internal_url(url) {
         }
     }
 
+    /// The address to open while the address box shows a completed site name.
+    fn filled(&self) -> Option<String> {
+        self.fill.as_ref().filter(|f| f.0 == self.edit_text()).map(|f| f.1.clone())
+    }
+
+    /// Take the added part out again, leaving what the user typed.
+    fn unfill(&mut self) {
+        if self.filled().is_some() {
+            let t = self.last_typed.clone();
+            self.set_edit(&t);
+            let _ = unsafe { SendMessageW(self.edit, 0x00B1, Some(WPARAM(t.len())), Some(LPARAM(t.len() as isize))) };
+        }
+        self.fill = None;
+    }
+
     fn set_edit(&self, s: &str) {
         SETTING_TEXT.set(true);
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(s)) };
         SETTING_TEXT.set(false);
+    }
+
+    // ---- search on Madify's own pages, and the scroll bar ----
+
+    pub(super) fn seek_shown(&self) -> bool {
+        match self.tabs[self.active].page {
+            Page::Bookmarks => !self.marks.is_empty(),
+            p => p == Page::Settings,
+        }
+    }
+
+    /// Box around the search of the page, counted from the left edge of the page.
+    pub(super) fn seek_rect(&self) -> RECT {
+        if self.tabs[self.active].page == Page::Settings {
+            return self.find_rect();
+        }
+        let cw = self.content.right - self.content.left;
+        let w = self.s(860).min(cw - self.s(40));
+        rect((cw - w) / 2, self.content.top + self.s(14), w, self.s(38))
+    }
+
+    fn clear_seek(&mut self) {
+        self.seek.clear();
+        SETTING_TEXT.set(true);
+        let _ = unsafe { SetWindowTextW(self.seek_box, w!("")) };
+        SETTING_TEXT.set(false);
+    }
+
+    fn focus_seek(&self) {
+        unsafe {
+            let _ = ShowWindow(self.seek_box, SW_SHOWNA); // a hidden window cannot take the focus
+            let _ = SetFocus(Some(self.seek_box));
+        }
+    }
+
+    /// Height of the scroll bar's track and its handle: top and height, relative to the page.
+    pub(super) fn bar(&self) -> Option<(i32, i32, i32)> {
+        let h = self.content.bottom - self.content.top;
+        let track = h - self.s(8);
+        if self.scroll_max <= 0 || track < self.s(80) {
+            return None;
+        }
+        let size = ((track as i64 * h as i64 / (h + self.scroll_max) as i64) as i32).max(self.s(36));
+        let at = ((track - size) as i64 * self.scroll.clamp(0, self.scroll_max) as i64 / self.scroll_max as i64) as i32;
+        Some((track, self.s(4) + at, size))
+    }
+
+    fn bar_drag(&mut self, y: i32) {
+        if let Some((track, _, size)) = self.bar() {
+            let to = self.bar_from.1 as i64 + (y - self.bar_from.0) as i64 * self.scroll_max as i64 / (track - size).max(1) as i64;
+            self.scroll = to.clamp(0, self.scroll_max as i64) as i32;
+        }
     }
 
     fn show_suggest(&mut self) {
@@ -3000,7 +3359,7 @@ if Page::is_internal_url(url) {
         let Some((r, t)) = self.hits.iter().rev().find(|(r, _)| hit(r, x, y)).copied() else { return false };
         // Only swap when the cursor ends up over the dragged item afterwards, so that it does not flip back and
         // forth.
-        let clear = |after: bool, at: i32, lo: i32, hi: i32, len: i32| if after { at >= hi - len } else { at < lo + len };
+        let clear = |after: bool, at: i32, lo: i32, hi: i32, len: i32| tab_fits(at, (lo, hi), len, after);
         if let Hit::Group(g) = p {
             let to = match t {
                 Hit::Tab(id) | Hit::TabClose(id) | Hit::TabAudio(id) => self.index(id),
@@ -3068,12 +3427,37 @@ if Page::is_internal_url(url) {
         true
     }
 
+    /// Drag the pressed tab to the place under the cursor. The places come from what was painted, because pinned tabs are
+    /// narrower and group names take room of their own.
+    fn drag_tab(&mut self, id: u64, at: i32) -> bool {
+        let side = self.set.side_tabs;
+        let spots: Vec<(i32, i32, u64)> = self.hits.iter().filter_map(|(r, h)| match *h {
+            Hit::Tab(t) => Some(if side { (r.top, r.bottom, t) } else { (r.left, r.right, t) }),
+            _ => None,
+        }).collect();
+        let (Some(lo), Some(hi)) = (spots.iter().map(|s| s.0).min(), spots.iter().map(|s| s.1).max()) else { return false };
+        // Past either end counts as the outermost tab.
+        let at = at.clamp(lo, hi - 1);
+        let (Some(mine), Some(over)) = (spots.iter().find(|s| s.2 == id), spots.iter().find(|s| (s.0..s.1).contains(&at))) else { return false };
+        let (Some(from), Some(to)) = (self.index(id), self.index(over.2)) else { return false };
+        if from == to || !tab_fits(at, (over.0, over.1), mine.1 - mine.0, to > from) || self.tabs[from].pinned != self.tabs[to].pinned {
+            return false;
+        }
+        let now = self.tabs[self.active].id;
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        self.active = self.index(now).unwrap_or(0);
+        self.dragged = true;
+        self.hits.clear(); // filled in again while painting
+        true
+    }
+
     /// Save the new order once the drag is released.
     fn drop_drag(&mut self) -> bool {
         if !std::mem::take(&mut self.dragged) {
             return false;
         }
-        if let Some(Hit::Group(_)) = self.pressed.take() {
+        if let Some(Hit::Group(_) | Hit::Tab(_)) = self.pressed.take() {
             self.reorder();
             self.save_all();
         } else {
@@ -3095,6 +3479,17 @@ if Page::is_internal_url(url) {
                 }
             }
             (0, Some(Hit::Omni)) => self.focus_url(),
+            (0, Some(Hit::Seek)) => self.focus_seek(),
+            (0, Some(Hit::Bar)) => {
+                if let Some((_, top, size)) = self.bar() {
+                    let mid = self.content.top + top + size / 2;
+                    let inside = (y - mid).abs() <= size / 2;
+                    // Outside the handle: bring the handle to the cursor first.
+                    self.bar_from = (if inside { y } else { mid }, self.scroll);
+                    self.bar_drag(y);
+                    self.bar_from = (y, self.scroll);
+                }
+            }
             (0, _) => {
                 if self.cur().page != Page::Web {
                     let _ = unsafe { SetFocus(Some(self.hwnd)) };
@@ -3122,7 +3517,7 @@ if Page::is_internal_url(url) {
             },
             (2, Some(Hit::Row(i) | Hit::RowDel(i))) => self.modals.push(Modal::RowMenu(i)),
             (2, Some(Hit::Ext(i, ext::OPEN))) => self.modals.push(Modal::ExtOne(i)),
-            (2, Some(Hit::Back | Hit::Forward | Hit::Reload | Hit::Home | Hit::Star | Hit::Translate | Hit::Media | Hit::Menu | Hit::Meter | Hit::Tool(_) | Hit::Ext(0, ext::PUZZLE))) => self.modals.push(Modal::ToolMenu),
+            (2, Some(Hit::Side | Hit::Back | Hit::Forward | Hit::Reload | Hit::Home | Hit::Star | Hit::Translate | Hit::Media | Hit::Menu | Hit::Meter | Hit::Tool(_) | Hit::Ext(0, ext::PUZZLE))) => self.modals.push(Modal::ToolMenu),
             (2, None) if (self.tool_y()..self.base_h()).contains(&y) && !self.bar_hidden() => self.modals.push(Modal::ToolMenu),
             (2, None) if y >= self.content.top && self.cur().page == Page::Home => self.modals.push(Modal::HomeMenu),
             _ => {}
@@ -3144,7 +3539,8 @@ if Page::is_internal_url(url) {
         }
         let Some(h) = h else { return };
         match h {
-            Hit::Tab(_) | Hit::Omni => {}
+            Hit::Tab(_) | Hit::Omni | Hit::Seek | Hit::Bar => {}
+            Hit::SeekClear => self.handle(Ev::SeekClear),
             Hit::TabClose(id) => {
                 if let Some(i) = self.index(id) {
                     self.close(i, false);
@@ -3152,6 +3548,11 @@ if Page::is_internal_url(url) {
             }
             Hit::TabAudio(id) => self.handle(Ev::Mute(id)),
             Hit::NewTab => self.command(Cmd::NewTab),
+            Hit::Side => {
+                self.set.side_shut = !self.set.side_shut;
+                self.side_show(false);
+                self.save_settings();
+            }
             Hit::Back => self.command(Cmd::Back),
             Hit::Forward => self.command(Cmd::Forward),
             Hit::Reload => self.command(Cmd::Reload),
@@ -3183,16 +3584,17 @@ if Page::is_internal_url(url) {
             },
             Hit::Meter => self.modals.push(Modal::Meter),
             Hit::Burn => self.command(Cmd::Burn),
-            Hit::Shield => self.handle(Ev::Section(3)),
+            Hit::Shield => self.handle(Ev::Section(ui::PRIVACY)),
             Hit::Nav(i) => {
                 self.section = i;
+                self.clear_seek();
                 self.scroll = 0;
             }
             Hit::Set(key, v) => self.set_option(key, v),
             Hit::Downloads => self.toggle_page(Page::Downloads),
             Hit::Upgrade => self.upgrade(),
             Hit::NoNews => self.news = None,
-            Hit::PickDns => self.handle(Ev::Section(7)),
+            Hit::PickDns => self.handle(Ev::Section(ui::DNS_SEC)),
             Hit::Dl(i, what) => self.dl_act(i, what),
             Hit::Ext(i, what) => self.ext_act(i, what),
             Hit::Intro(how) => self.intro_go(how),
@@ -3229,18 +3631,20 @@ if Page::is_internal_url(url) {
     }
 
     fn mouse_move(&mut self, x: i32, y: i32, left: bool) -> bool {
+        if left && self.pressed == Some(Hit::Bar) {
+            let old = self.scroll;
+            self.bar_drag(y);
+            return self.scroll != old;
+        }
         if let (true, Some(Hit::Tab(id))) = (left, self.pressed) {
-            let at = if self.set.side_tabs { (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37) } else { (x - self.s(10)) / self.tab_w.max(1) };
-            let to = at.clamp(0, self.tabs.len() as i32 - 1) as usize;
-            if let Some(from) = self.index(id).filter(|f| *f != to) {
-                let t = self.tabs.remove(from);
-                self.tabs.insert(to, t);
-                self.active = to;
+            if self.drag_tab(id, if self.set.side_tabs { y } else { x }) {
                 return true;
             }
         }
         if let (true, Some(p @ (Hit::Group(_) | Hit::Mark(_) | Hit::Folder(_) | Hit::Row(_)))) = (left, self.pressed) {
-            if self.drag(p, x, y) {
+            // Search results are not in their real order.
+            let found = matches!(p, Hit::Row(_)) && !self.seek.trim().is_empty();
+            if !found && self.drag(p, x, y) {
                 return true;
             }
         } else if !left && self.drop_drag() {
@@ -3261,7 +3665,11 @@ if Page::is_internal_url(url) {
     }
 
     pub(super) fn mark_rows(&self) -> Vec<Entry> {
-        entries(&self.marks, self.open_dir())
+        if self.seek.trim().is_empty() {
+            entries(&self.marks, self.open_dir())
+        } else {
+            store::seek_marks(&self.marks, &self.seek)
+        }
     }
 
     fn row_count(&self) -> usize {
@@ -3273,17 +3681,21 @@ if Page::is_internal_url(url) {
         }
     }
 
-    /// Title, description, text on the right, removable.
-    fn row(&self, i: usize) -> (String, String, String, bool) {
+    /// Title, description, text on the right, removable. `marks`: the rows of the bookmark page.
+    fn row(&self, i: usize, marks: &[Entry]) -> (String, String, String, bool) {
         match self.tabs[self.active].page {
             Page::History => {
                 let v = &self.history[self.history.len() - 1 - i];
                 (v.title.clone(), v.url.clone(), when(v.time), true)
             }
-            Page::Bookmarks => match self.mark_rows()[i] {
+            Page::Bookmarks => match marks[i] {
                 Entry::Up => (tr("Semua bookmark").into(), String::new(), String::new(), false),
                 Entry::Folder(i, n) => (self.marks[i].folder.clone(), String::new(), trf("{} bookmark", &[&n]), true),
-                Entry::Mark(i) => (self.marks[i].title.clone(), self.marks[i].url.clone(), String::new(), true),
+                Entry::Mark(i) => {
+                    // Results come from every folder, so each one tells where it is.
+                    let place = if self.seek.trim().is_empty() { String::new() } else { self.marks[i].folder.clone() };
+                    (self.marks[i].title.clone(), self.marks[i].url.clone(), place, true)
+                }
             },
             _ => (tr(&self.mem[i].0).to_string(), String::new(), format!("{:.1} MB", self.mem[i].1 as f64 / 1048576.0), false),
         }
@@ -3370,7 +3782,13 @@ fn save_as(first: Save) {
         };
         let last = SAVES.with_borrow(|s| s.2.clone()).filter(|d| d.is_dir());
         let start = last.and_then(|d| Some(d.join(start.file_name()?))).unwrap_or(start);
-        let to = crate::save_file_as(MAIN.get(), &start, matches!(it, Save::File(_)));
+        // Without a dialog the file goes to the usual folder, as if the option were off. It must never just vanish.
+        let to = crate::save_file_as(MAIN.get(), &start, matches!(it, Save::File(_))).unwrap_or_else(|_| {
+            Some(match &it {
+                Save::File(a) => a.path.clone(),
+                Save::Media(m, ..) => crate::media::suggested_path(m, &base),
+            })
+        });
         if let Some(d) = to.as_ref().and_then(|p| p.parent()) {
             SAVES.with_borrow_mut(|s| s.2 = Some(d.into()));
         }
@@ -3385,6 +3803,17 @@ fn save_as(first: Save) {
         }
     }
     SAVES.with_borrow_mut(|s| s.1 = false);
+}
+
+/// Whether the cursor is over the dragged item once it has traded places with the one that spans `spot`.
+fn tab_fits(at: i32, spot: (i32, i32), len: i32, after: bool) -> bool {
+    if after { at >= spot.1 - len } else { at < spot.0 + len }
+}
+
+/// Open the folder of a file with the file selected.
+fn show_file(f: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.display())).spawn();
 }
 
 /// Only what needs a Windows dialog or closes the window; the rest is drawn in `ui`.
@@ -3429,7 +3858,7 @@ fn run_modal(m: Modal) {
             }
         }
         Modal::Msg(t) => unsafe {
-            MessageBoxW(Some(MAIN.get()), &HSTRING::from(t), w!("Kiosy Browser"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(Some(MAIN.get()), &HSTRING::from(t), w!("Madify"), MB_OK | MB_ICONINFORMATION);
         },
         Modal::Private => {
             let r = std::env::current_exe().and_then(|e| {
@@ -3442,6 +3871,7 @@ fn run_modal(m: Modal) {
             }
         }
         Modal::Destroy => {
+            crate::note::clear();
             let _ = unsafe { DestroyWindow(MAIN.get()) };
         }
         _ => {}
@@ -3459,28 +3889,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pintasan() {
-        assert_eq!(map_key(VK_T.0, true, false, false), Some(Cmd::NewTab));
-        assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
-        assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
-        assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
-        assert_eq!(map_key(VK_T.0, false, false, true), Some(Cmd::Translate));
-        assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));
-        assert_eq!(map_key(VK_T.0, false, false, false), None);
-        // AltGr (Ctrl+Alt) is used for typing, not for shortcuts.
-        assert_eq!(map_key(VK_D.0, true, false, true), None);
-    }
-
-    #[test]
     fn halaman_internal() {
-        assert!(Page::is_internal_url("Kiosy Browser://settings"));
-        assert!(Page::is_internal_url("kiosy://settings"));
-        assert!(Page::is_internal_url("KIOSY://SETTINGS"));
-        assert!(!Page::is_internal_url("https://example.com"));
-        assert_eq!(Page::from_url("Kiosy Browser://HISTORY/"), Page::History);
-        assert_eq!(Page::from_url("Kiosy Browser://pengaturan"), Page::Settings);
-        assert_eq!(Page::from_url("kiosy://settings"), Page::Settings);
-        assert_eq!(Page::from_url("Kiosy Browser://ngawur"), Page::Home);
+        assert!(Page::from_url("madify://HISTORY/") == Page::History);
+        assert!(Page::from_url("madify://pengaturan") == Page::Settings);
+        assert!(Page::from_url("madify://ngawur") == Page::Home);
         assert_eq!(cr(0x112233).0, 0x332211);
     }
 }

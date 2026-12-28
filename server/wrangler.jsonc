@@ -1,0 +1,12 @@
+{
+  "name": "madify-login",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Requests carry sign-in codes, so logging stays off.
+  "observability": { "enabled": false },
+  // The Client ID is public. The client secret is set with: npx wrangler secret put GOOGLE_CLIENT_SECRET
+  "vars": { "GOOGLE_CLIENT_ID": "777756299483-cto76p1607tklavl1kfi418hd6nlncbn.apps.googleusercontent.com" },
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }]
+}

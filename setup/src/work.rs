@@ -220,9 +220,10 @@ pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String>
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, KEY) };
     // The browser registration Kiosy Browser creates when the user makes it the default.
     unsafe {
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\Kiosy BrowserHTML"));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Kiosy Browser"));
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Kiosy Browser"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\MadifyHTML"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\AppUserModelId\\Madriztra.Madify"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Madify"));
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Madify"));
     }
     step(0.7);
     if with_data && data().exists() {

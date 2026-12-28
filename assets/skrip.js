@@ -21,21 +21,37 @@
       Reflect.apply(RAW, h.on, [h.e]);
     }
   };
-  // Minta KiosyBrowser memasang fungsinya di halaman ini. Permintaannya dicegat dan tidak pernah keluar dari komputer.
-  const call = () => typeof globalThis[NAME] === 'function' || void fetch('https://madify.invalid/siap', { mode: 'no-cors', credentials: 'omit' }).catch(() => {});
+  // Minta Madify memasang fungsinya di halaman ini. Permintaannya dicegat dan tidak pernah keluar dari komputer.
+  // Jawabannya datang setelah fungsinya terpasang. Timer hanya cadangan, karena di tab yang tidak terlihat timer
+  // diperlambat sampai satu detik.
+  let asked = null;
+  const call = () => {
+    if (typeof globalThis[NAME] === 'function') return;
+    asked ??= fetch('https://madify.invalid/siap', { mode: 'no-cors', credentials: 'omit' }).catch(() => {}).then(() => { asked = null; });
+  };
+  // Skrip dikirim menurut urutan datangnya. `first`: kiriman pertama dari dunia ini.
+  const line = [];
+  let first = true;
+  const pump = t => {
+    if (typeof globalThis[NAME] === 'function') {
+      for (const { id, main, code } of line.splice(0)) {
+        globalThis[NAME](JSON.stringify({ id, main, first, code }));
+        first = false;
+        setTimeout(done, 15000, id);
+      }
+      return;
+    }
+    if (t >= 150) return line.splice(0).forEach(s => done(s.id, 'skrip tidak bisa dijalankan di bingkai ini'));
+    if (t < 10 || t % 15 === 14) call();
+    let on = true;
+    const next = () => { if (on) on = false, pump(t + 1); };
+    asked?.then(next);
+    setTimeout(next, t < 50 ? 4 : 40);
+  };
   const run = (main, code, f) => {
     const id = ++sent;
     cb.set(id, f);
-    const go = t => {
-      if (typeof globalThis[NAME] === 'function') globalThis[NAME](JSON.stringify({ id, main, code: main ? wrap(String(code)) : String(code) }));
-      else if (t < 150) {
-        if (t % 15 === 14) call();
-        return setTimeout(go, t < 50 ? 4 : 40, t + 1);
-      }
-      else return done(id, 'skrip tidak bisa dijalankan di bingkai ini');
-      setTimeout(done, 15000, id);
-    };
-    go(0);
+    if (line.push({ id, main, code: main ? wrap(String(code)) : String(code) }) === 1) pump(0);
   };
 
   const slots = {};

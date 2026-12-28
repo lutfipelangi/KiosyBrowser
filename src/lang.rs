@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// Language names and their regional codes. Settings store this order; 0 = default.
-pub const LANGS: [(&str, &str); 6] =
-    [("English", "en-US"), ("Indonesia", "id-ID"), ("Español", "es-ES"), ("中文", "zh-CN"), ("العربية", "ar-AE"), ("Tiếng Việt", "vi-VN")];
+/// Language names and their regional codes. Settings store this order; 0 = English.
+pub const LANGS: [(&str, &str); 7] =
+    [("English", "en-US"), ("Indonesia", "id-ID"), ("Español", "es-ES"), ("中文", "zh-CN"), ("العربية", "ar-AE"), ("Tiếng Việt", "vi-VN"), ("Русский", "ru-RU")];
 
 static LANG: AtomicUsize = AtomicUsize::new(0);
 
@@ -17,21 +17,35 @@ pub fn code() -> &'static str {
     LANGS[LANG.load(Ordering::Relaxed)].1
 }
 
+/// Return true when Windows reports Russian as its user interface language.
+fn windows_russian() -> bool {
+    unsafe {
+        // The region can be Russian while Windows itself speaks another language, so the region is not asked.
+        // The low ten bits hold the language; 0x19 is Russian.
+        windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19
+    }
+}
+
+/// The language of a fresh install: Russian on Russian Windows, English elsewhere.
+pub fn first() -> usize {
+    if windows_russian() { LANGS.iter().position(|l| l.1 == "ru-RU").unwrap_or(0) } else { 0 }
+}
+
 /// A language written from right to left. The whole layout is mirrored for it.
 pub fn rtl() -> bool {
     code().starts_with("ar")
 }
 
-fn table() -> &'static HashMap<&'static str, [&'static str; 6]> {
-    static T: OnceLock<HashMap<&'static str, [&'static str; 6]>> = OnceLock::new();
+fn table() -> &'static HashMap<&'static str, [&'static str; 7]> {
+    static T: OnceLock<HashMap<&'static str, [&'static str; 7]>> = OnceLock::new();
     T.get_or_init(|| {
         include_str!("../assets/lang.txt")
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| {
                 let mut p = l.split('|');
-                let (id, en, es, zh, ar, vi) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
-                Some((id, [en, id, es, zh, ar, vi]))
+                let (id, en, es, zh, ar, vi, ru) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
+                Some((id, [en, id, es, zh, ar, vi, ru]))
             })
             .collect()
     })
@@ -112,5 +126,6 @@ mod tests {
         assert_eq!(trf("{} mnt {} dtk", &[&1, &2]), "1 min 2 s");
         assert_eq!(tr("https://contoh.id"), "https://contoh.id");
         assert_eq!(table()["Pengaturan"][5], "Cài đặt");
+        assert_eq!(table()["Pengaturan"][6], "Настройки");
     }
 }

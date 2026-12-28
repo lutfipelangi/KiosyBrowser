@@ -1071,6 +1071,11 @@ pub fn downloads_dir() -> PathBuf {
     })
 }
 
+/// Where downloads go until the user picks a folder.
+pub fn default_dir() -> PathBuf {
+    downloads_dir().join("Madify Downloads")
+}
+
 /// A name Windows accepts: no reserved characters, and no reserved device names.
 pub fn sanitize_filename(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
@@ -1122,9 +1127,14 @@ fn settle(from: &Path, dir: &Path, stem: &str, ext: &str) -> Fallible<PathBuf> {
     Ok(to)
 }
 
-/// `dir`, or Downloads when that folder is not usable.
-fn target_dir(dir: &str) -> PathBuf {
-    Some(PathBuf::from(dir)).filter(|d| !dir.is_empty() && d.is_dir()).unwrap_or_else(downloads_dir)
+/// `dir`, or the usual folder when that one is not usable. The usual folder is made when it is missing; if even that
+/// fails, Downloads itself is used.
+pub fn target_dir(dir: &str) -> PathBuf {
+    if !dir.is_empty() && Path::new(dir).is_dir() {
+        return dir.into();
+    }
+    let own = default_dir();
+    if own.is_dir() || std::fs::create_dir_all(&own).is_ok() { own } else { downloads_dir() }
 }
 
 fn stem_of(item: &MediaItem) -> String {
@@ -1137,7 +1147,7 @@ pub fn suggested_path(item: &MediaItem, dir: &str) -> PathBuf {
     target_dir(dir).join(format!("{}.{}", stem_of(item), item.ext))
 }
 
-/// Starts a download into `dir`, or into Downloads when that folder is not usable.
+/// Starts a download into `dir`, or into the usual folder when that one is not usable.
 pub fn start_download(item: MediaItem, cookie: String, dir: &str) -> Arc<Job> {
     let dir = target_dir(dir);
     let stem = stem_of(&item);

@@ -69,6 +69,14 @@ pub(super) const LOAD: u8 = 9;
 pub(super) const RELOAD: u8 = 10;
 
 impl App {
+    /// Bring the ad blocker in line with the settings, in the open tabs as well.
+    pub(super) fn switch_blocker(&self) {
+        engine::ADBLOCK.set(self.set.adblock);
+        for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
+            v.use_blocker(false);
+        }
+    }
+
     pub(super) fn load_exts(&mut self) {
         if self.private {
             return;
@@ -173,8 +181,7 @@ impl App {
                 continue;
             }
             if let crx::Msg::Icon(host) = m {
-                self.icons.remove(&host);
-                self.read_icons();
+                self.icons.get_mut().remove(&host); // read again when drawn
                 let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
                 continue;
             }

@@ -26,14 +26,19 @@ pub struct Config {
     user: String,
 }
 
-/// google.json embedded at build time (empty when missing), so that users do not have to prepare anything.
-static BUILT_IN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/google.json"));
+/// Madify's Client ID. It is public: it appears in the address of the sign-in page.
+const CLIENT_ID: &str = "777756299483-cto76p1607tklavl1kfi418hd6nlncbn.apps.googleusercontent.com";
 
-/// Read the Client ID from google.json (a file from Google Cloud): in the data folder, next to the exe, or the
-/// embedded one.
+/// The helper that adds the client secret to token requests (see the server folder), so that the secret is never
+/// part of the app. Sign-in is off while this is empty.
+const SERVER: &str = "https://madify-login.madriztra.workers.dev";
+
+/// The sign-in setup: a google.json (a file from Google Cloud) in the data folder or next to the exe when there is
+/// one, otherwise Madify's own Client ID with the helper.
 pub fn config(dir: &Path) -> Option<Config> {
     let exe = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("google.json")));
-    let raw = [Some(dir.join("google.json")), exe].into_iter().flatten().find_map(|p| std::fs::read(p).ok()).unwrap_or_else(|| BUILT_IN.to_vec());
+    let raw = [Some(dir.join("google.json")), exe].into_iter().flatten().find_map(|p| std::fs::read(p).ok());
+    let Some(raw) = raw else { return own(SERVER) };
     let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
     let v = v.get("installed")?;
     Some(Config {
@@ -43,6 +48,25 @@ pub fn config(dir: &Path) -> Option<Config> {
         token: FAKE.map_or("https://oauth2.googleapis.com/token".into(), |f| format!("{f}/token")),
         user: "https://openidconnect.googleapis.com/v1/userinfo".into(),
     })
+}
+
+fn own(server: &str) -> Option<Config> {
+    let token = FAKE.map(|f| format!("{f}/token")).or_else(|| (!server.is_empty()).then(|| format!("{server}/token")))?;
+    Some(Config {
+        id: CLIENT_ID.into(),
+        secret: String::new(),
+        auth: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+        token,
+        user: "https://openidconnect.googleapis.com/v1/userinfo".into(),
+    })
+}
+
+/// The client_id and client_secret fields of a token request. The secret is left out when the helper adds it.
+fn client(cfg: &Config) -> String {
+    match cfg.secret.is_empty() {
+        true => format!("client_id={}", enc(&cfg.id)),
+        false => format!("client_id={}&client_secret={}", enc(&cfg.id), enc(&cfg.secret)),
+    }
 }
 
 fn b64url(b: &[u8]) -> String {
@@ -213,8 +237,8 @@ pub fn login(cfg: &Config, stop: &AtomicBool, drive: bool, open: impl FnOnce(&st
     ));
     let code = wait_code(&l, &state, stop)?;
     let form = format!(
-        "client_id={}&client_secret={}&code={}&code_verifier={verifier}&grant_type=authorization_code&redirect_uri={}",
-        enc(&cfg.id), enc(&cfg.secret), enc(&code), enc(&back),
+        "{}&code={}&code_verifier={verifier}&grant_type=authorization_code&redirect_uri={}",
+        client(cfg), enc(&code), enc(&back),
     );
     let raw = http("POST", &cfg.token, "Content-Type: application/x-www-form-urlencoded", form.as_bytes())?;
     let v: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
@@ -235,10 +259,7 @@ pub fn login(cfg: &Config, stop: &AtomicBool, drive: bool, open: impl FnOnce(&st
 
 /// Exchange the refresh token for a new access token (used while syncing, without signing in again).
 pub fn access_from_refresh(cfg: &Config, refresh: &str) -> Result<String, String> {
-    let form = format!(
-        "client_id={}&client_secret={}&refresh_token={}&grant_type=refresh_token",
-        enc(&cfg.id), enc(&cfg.secret), enc(refresh),
-    );
+    let form = format!("{}&refresh_token={}&grant_type=refresh_token", client(cfg), enc(refresh));
     let raw = http("POST", &cfg.token, "Content-Type: application/x-www-form-urlencoded", form.as_bytes())?;
     let v: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
     v.get("access_token").and_then(|t| t.as_str()).map(String::from).ok_or_else(|| "token".into())
@@ -309,6 +330,17 @@ mod tests {
         assert_eq!(b64url(&sha256(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
         assert_eq!(dec("4%2F0Ab+c%zz"), "4/0Ab c%zz");
         assert_eq!(enc("a b/ñ"), "a%20b%2F%C3%B1");
+    }
+
+    /// Without a google.json the secret must not be part of any request.
+    #[test]
+    fn tanpa_kunci() {
+        assert!(own("").is_none() || FAKE.is_some());
+        let mut cfg = own("https://bantu.test").unwrap();
+        assert!(FAKE.is_some() || cfg.token == "https://bantu.test/token");
+        assert!(!client(&cfg).contains("client_secret"));
+        cfg.secret = "s".into();
+        assert!(client(&cfg).ends_with("&client_secret=s"));
     }
 
     /// The complete flow, with a local fake server standing in for Google.

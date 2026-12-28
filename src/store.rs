@@ -48,6 +48,8 @@ pub struct Settings {
     pub welcomed: bool,
     /// Tabs line up downwards on the left side.
     pub side_tabs: bool,
+    /// The vertical tabs stay closed until the cursor touches the edge of the window.
+    pub side_shut: bool,
     /// A shorter tab bar and toolbar.
     pub compact: bool,
     /// Visible toolbar buttons, one bit per button (in the order of `ui::TOOLS`).
@@ -70,17 +72,29 @@ pub struct Settings {
     pub mark_icons: bool,
     /// Video and sound on a page wait until the user touches the page.
     pub no_autoplay: bool,
-    /// Destination folder for downloads; empty = the Windows Downloads folder.
+    /// Shortcuts the user changed: a name from `keys::ACTS` and the new keys.
+    pub keys: Vec<(String, u32)>,
+    /// Destination folder for downloads; empty = "Madify Downloads" inside the Windows Downloads folder.
     pub downloads: String,
     /// Ask where to save each file.
     pub ask_dl: bool,
     /// The web engine draws without the graphics card.
     pub no_gpu: bool,
-    /// Sites without a dark mode are darkened while Kiosy Browser itself is dark.
+    /// Sites without a dark mode are darkened while Madify itself is dark.
     pub web_dark: bool,
     /// Menu icons use the theme color instead of one color each.
     pub plain_icons: bool,
-    /// Size of Kiosy Browser's own interface in percent; web pages have their own zoom.
+    /// Websites may not ask for or show notifications.
+    pub no_notes: bool,
+    /// Origins the user allowed to show notifications.
+    pub notes: Vec<String>,
+    /// Search addresses added by the user, with `%s` where the words go.
+    pub searches: Vec<String>,
+    /// The one from `searches` in use; empty = `engine`.
+    pub search_own: String,
+    /// The address box does not complete site names.
+    pub no_complete: bool,
+    /// Size of Madify's own interface in percent; web pages have their own zoom.
     pub scale: u32,
 }
 
@@ -113,6 +127,7 @@ impl Default for Settings {
             updates: true,
             welcomed: false,
             side_tabs: false,
+            side_shut: false,
             compact: false,
             tools: TOOLS_DEFAULT,
             home: HOME_DEFAULT,
@@ -124,12 +139,31 @@ impl Default for Settings {
             drive_sync: false,
             mark_icons: false,
             no_autoplay: false,
+            keys: Vec::new(),
             downloads: String::new(),
             ask_dl: false,
             no_gpu: false,
             web_dark: false,
             plain_icons: false,
+            no_notes: false,
+            notes: Vec::new(),
+            searches: Vec::new(),
+            search_own: String::new(),
+            no_complete: false,
             scale: 100,
+        }
+    }
+}
+
+impl Settings {
+    /// Place on the list of the user's own search engine in use.
+    pub fn own_search(&self) -> Option<usize> {
+        self.searches.iter().position(|u| *u == self.search_own)
+    }
+    pub fn search_base(&self) -> &str {
+        match self.own_search() {
+            Some(i) => &self.searches[i],
+            None => ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).1,
         }
     }
 }
@@ -183,7 +217,7 @@ pub struct Session {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place(pub i32, pub i32, pub i32, pub i32, pub bool);
 
-/// Package family name when Kiosy Browser was installed from the Microsoft Store (MSIX), otherwise None.
+/// Package family name when Madify was installed from the Microsoft Store (MSIX), otherwise None.
 pub fn package() -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128u32);
     let r = unsafe {
@@ -194,21 +228,21 @@ pub fn package() -> Option<String> {
 
 /// The base data folder (the main profile). Named profiles are nested under `profiles/`.
 fn base_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("Kiosy Browser_DATA") {
+    if let Some(d) = std::env::var_os("MADIFY_DATA") {
         return d.into();
     }
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()));
-    // Store package: Windows does not redirect LocalState, so Kiosy Browser and WebView2 see the same files.
+    // Store package: Windows does not redirect LocalState, so Madify and WebView2 see the same files.
     if let Some(p) = package() {
         return local.join("Packages").join(p).join("LocalState");
     }
-    // Portable mode: a "data" folder next to Kiosy Browser.exe.
+    // Portable mode: a "data" folder next to madify.exe.
     if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
         if d.is_dir() {
             return d;
         }
     }
-    local.join("Kiosy Browser")
+    local.join("Madify")
 }
 
 /// Strip unsafe characters from a profile name (prevents leaving the folder, limits the length).
@@ -327,10 +361,11 @@ pub fn one_line(t: &str) -> String {
     t.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(glue)
 }
 
-pub fn resolve(input: &str, engine: usize) -> String {
+/// `base`: see `search`.
+pub fn resolve(input: &str, base: &str) -> String {
     let text = input.trim();
     let lower = text.to_ascii_lowercase();
-    if ["http://", "https://", "file:///", "Kiosy Browser://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
+    if ["http://", "https://", "file:///", "madify://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
         || lower == "about:blank"
     {
         return text.to_string();
@@ -363,13 +398,66 @@ pub fn resolve(input: &str, engine: usize) -> String {
             return format!("https://{text}");
         }
     }
-    search(text, engine)
+    search(text, base)
 }
 
-/// Search address for `text`, even when it looks like a site address.
-pub fn search(text: &str, engine: usize) -> String {
-    let base = ENGINES.get(engine).unwrap_or(&ENGINES[0]).1;
-    format!("{base}{}", encode_query(text.trim()))
+/// Search address for `text`, even when it looks like a site address. `base` comes from `Settings::search_base`:
+/// the words replace `%s`, or go at the end when there is none.
+pub fn search(text: &str, base: &str) -> String {
+    let words = encode_query(text.trim());
+    match base.split_once("%s") {
+        // The words may be part of a path, where `+` is not a space.
+        Some((a, b)) => format!("{a}{}{b}", words.replace('+', "%20")),
+        None => format!("{base}{words}"),
+    }
+}
+
+/// Tidy up a search address typed by the user, with `%s` where the words go. None when it cannot be used.
+pub fn search_template(t: &str) -> Option<String> {
+    let mut t = t.trim().replace("{searchTerms}", "%s");
+    if t.ends_with('=') && !t.contains("%s") {
+        t.push_str("%s");
+    }
+    // Words in the site name would send every search to a different site.
+    let (site, words) = t.split_once("%s")?;
+    let site = resolve(site, "");
+    let good = (site.starts_with("http://") || site.starts_with("https://"))
+        && !host_of(&site).is_empty()
+        && site.split_once("://").is_some_and(|x| x.1.contains(['/', '?']))
+        && !(site.clone() + words).contains(|c: char| c.is_whitespace() || c.is_control());
+    good.then(|| format!("{site}%s{words}"))
+}
+
+/// Complete the start of a site name with a site the user knows: bookmarked, or visited more than once.
+/// Returns the completed text and the address to open.
+pub fn complete(q: &str, marks: &[Bookmark], history: &[Visit]) -> Option<(String, String)> {
+    if q.len() < 2 || !q.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b)) {
+        return None;
+    }
+    let low = q.to_ascii_lowercase();
+    // Name, address of the site, and how well the user knows it.
+    let mut known: Vec<(&str, &str, u32)> = Vec::new();
+    // The newest visit comes first, so its address wins between http and https.
+    let all = history.iter().rev().map(|v| (v.url.as_str(), 1)).chain(marks.iter().map(|m| (m.url.as_str(), 2)));
+    for (url, worth) in all {
+        let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { continue };
+        let full = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let name = if low.starts_with("www") { full } else { full.strip_prefix("www.").unwrap_or(full) };
+        if name.len() <= low.len() || !name.starts_with(&low) || full.contains('@') {
+            continue;
+        }
+        match known.iter_mut().find(|k| k.0 == name) {
+            Some(k) => k.2 += worth,
+            None => known.push((name, &url[..url.len() - rest.len() + full.len()], worth)),
+        }
+    }
+    let mut best: Option<(&str, &str, u32)> = None;
+    for k in known {
+        if k.2 >= 2 && best.is_none_or(|b| k.2 > b.2) {
+            best = Some(k);
+        }
+    }
+    best.map(|(name, site, _)| (format!("{q}{}", &name[q.len()..]), format!("{site}/")))
 }
 
 /// Ctrl+Enter in the address box: "site" becomes https://www.site.com. None when it is not one plain word.
@@ -443,6 +531,23 @@ pub fn icon_file(dir: &Path, host: &str) -> PathBuf {
     folder.join(format!("{safe}.png"))
 }
 
+/// Scripts of an ad network that changes its domain all the time but keeps the shape of its addresses. They cover the
+/// page or send the whole tab to an advertiser. `#` stands for 32 characters, checked again in `is_ad_script`.
+pub const AD_SCRIPTS: [&str; 3] = ["*://*/?/#", "*://*/??/#", "*://*/#/invoke.js"];
+
+/// `/22/<32 hex digits>` or `/<32 hex digits>/invoke.js`, loaded from another site than `page`.
+pub fn is_ad_script(url: &str, page: &str) -> bool {
+    let key = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let path: Vec<&str> = url.split_once("://").map_or("", |x| x.1).split('/').skip(1).collect();
+    let shape = match path[..] {
+        [k, "invoke.js"] => key(k),
+        [n, k] => matches!(n.len(), 1 | 2) && n.bytes().all(|b| b.is_ascii_digit()) && key(k),
+        _ => false,
+    };
+    let base = |h: &str| h.rsplitn(3, '.').take(2).collect::<Vec<_>>().join(".");
+    shape && base(host_of(url)) != base(host_of(page))
+}
+
 pub fn is_blocked(url: &str) -> bool {
     let host = host_of(url).to_ascii_lowercase();
     BLOCKED.iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
@@ -476,6 +581,17 @@ pub fn entries(marks: &[Bookmark], dir: &str) -> Vec<Entry> {
         }
     }
     out
+}
+
+/// Bookmarks whose title or address contains every word of `words`, from all folders.
+pub fn seek_marks(marks: &[Bookmark], words: &str) -> Vec<Entry> {
+    let words = words.to_lowercase();
+    let words: Vec<&str> = words.split_whitespace().collect();
+    let fits = |m: &Bookmark| {
+        let (t, u) = (m.title.to_lowercase(), m.url.to_lowercase());
+        words.iter().all(|w| t.contains(w) || u.contains(w))
+    };
+    (0..marks.len()).filter(|i| fits(&marks[*i])).map(Entry::Mark).collect()
 }
 
 /// Move a bookmark to the end of folder `to`, without moving the folder itself. Empty: take it out of its folder.
@@ -556,6 +672,27 @@ pub fn doh_url(t: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const G: &str = ENGINES[0].1;
+
+    #[test]
+    fn ad_scripts_by_shape() {
+        let (k, page) = ("7c5d18168169efd7dba1a2b646b19c78", "https://s0ft4pc.com/a/b");
+        for u in [format!("https://bellnewyork.org/22/{k}"), format!("https://x.com/1/{k}"), format!("//x.com/{k}/invoke.js").replacen("//", "https://", 1)] {
+            assert!(is_ad_script(&u, page), "{u}");
+        }
+        for u in [
+            format!("https://s0ft4pc.com/22/{k}"),
+            format!("https://cdn.s0ft4pc.com/22/{k}"),
+            format!("https://x.com/22/{k}.js"),
+            format!("https://x.com/js/{k}"),
+            format!("https://x.com/a/22/{k}"),
+            format!("https://x.com/22/{}", k.to_uppercase()),
+            format!("https://x.com/{k}/main.js"),
+            "https://x.com/22/jquery".into(),
+        ] {
+            assert!(!is_ad_script(&u, page), "{u}");
+        }
+    }
 
     #[test]
     fn geser_bookmark() {
@@ -589,6 +726,18 @@ mod tests {
     }
 
     #[test]
+    fn seek_bookmark() {
+        let m = |t: &str, u: &str, f: &str| Bookmark { title: t.into(), url: u.into(), folder: f.into() };
+        let l = [m("Resep Kopi", "https://dapur.id/kopi", ""), m("GitHub", "https://github.com/", "Kerja"), m("Émile", "https://x.org/KOPI", "Kerja")];
+        let hits = |q: &str| seek_marks(&l, q).iter().map(|e| if let Entry::Mark(i) = e { *i } else { 99 }).collect::<Vec<_>>();
+        assert_eq!(hits("kopi"), [0, 2]);
+        assert_eq!(hits("KOPI resep"), [0]);
+        assert_eq!(hits("github.com"), [1]);
+        assert_eq!(hits("émile"), [2]);
+        assert!(hits("kopi github").is_empty());
+    }
+
+    #[test]
     fn folder_bookmark() {
         let b = |u: &str, f: &str| Bookmark { url: u.into(), title: u.into(), folder: f.into() };
         let m = [b("1", ""), b("2", "A"), b("3", "B"), b("4", "A"), b("5", "")];
@@ -616,21 +765,57 @@ mod tests {
 
     #[test]
     fn alamat_dan_pencarian() {
-        assert_eq!(resolve("youtube.com", 0), "https://youtube.com");
-        assert_eq!(resolve(" https://a.b/c ", 0), "https://a.b/c");
-        assert_eq!(resolve("localhost:3000/x", 0), "http://localhost:3000/x");
-        assert_eq!(resolve("192.168.1.1", 0), "http://192.168.1.1");
-        assert_eq!(resolve("tokopedia.com/cari?q=a", 0), "https://tokopedia.com/cari?q=a");
-        assert_eq!(resolve("C:\\a b\\x.html", 0), "file:///C:/a%20b/x.html");
-        assert_eq!(dotcom(" Kiosy Browser ").as_deref(), Some("https://www.Kiosy Browser.com"));
+        assert_eq!(resolve("youtube.com", G), "https://youtube.com");
+        assert_eq!(resolve(" https://a.b/c ", G), "https://a.b/c");
+        assert_eq!(resolve("localhost:3000/x", G), "http://localhost:3000/x");
+        assert_eq!(resolve("192.168.1.1", G), "http://192.168.1.1");
+        assert_eq!(resolve("tokopedia.com/cari?q=a", G), "https://tokopedia.com/cari?q=a");
+        assert_eq!(resolve("C:\\a b\\x.html", G), "file:///C:/a%20b/x.html");
+        assert_eq!(dotcom(" Madify ").as_deref(), Some("https://www.madify.com"));
         assert!(dotcom("dua kata").is_none() && dotcom("situs.id").is_none() && dotcom("").is_none());
-        assert_eq!(search("situs.com & b", 0), "https://www.google.com/search?q=situs.com+%26+b");
-        assert_eq!(resolve("harga beras", 0), "https://www.google.com/search?q=harga+beras");
-        assert_eq!(resolve("1+1=2 & é", 1), "https://duckduckgo.com/?q=1%2B1%3D2+%26+%C3%A9");
-        assert!(resolve("javascript:alert(1)", 0).starts_with("https://www.google.com/search"));
-        assert!(resolve("3.14", 0).starts_with("https://www.google.com/search"));
-        assert!(resolve("node.js:abc", 0).starts_with("https://www.google.com/search"));
-        assert!(resolve("x", 99).starts_with("https://www.google.com/"));
+        assert_eq!(search("situs.com & b", G), "https://www.google.com/search?q=situs.com+%26+b");
+        assert_eq!(resolve("harga beras", G), "https://www.google.com/search?q=harga+beras");
+        assert_eq!(resolve("1+1=2 & é", ENGINES[1].1), "https://duckduckgo.com/?q=1%2B1%3D2+%26+%C3%A9");
+        assert!(resolve("javascript:alert(1)", G).starts_with("https://www.google.com/search"));
+        assert!(resolve("3.14", G).starts_with("https://www.google.com/search"));
+        assert!(resolve("node.js:abc", G).starts_with("https://www.google.com/search"));
+    }
+
+    #[test]
+    fn own_search_engines() {
+        let own = "https://s.example/cari/%s?a=1";
+        assert_eq!(search("a b+c/é", own), "https://s.example/cari/a%20b%2Bc%2F%C3%A9?a=1");
+        assert_eq!(search("%s", own), "https://s.example/cari/%25s?a=1");
+        assert_eq!(resolve("situs.com", own), "https://situs.com");
+        assert_eq!(search_template(" kagi.com/search?q=%s ").as_deref(), Some("https://kagi.com/search?q=%s"));
+        assert_eq!(search_template("localhost:8080/search?q=").as_deref(), Some("http://localhost:8080/search?q=%s"));
+        assert_eq!(search_template("https://x.y/?q={searchTerms}").as_deref(), Some("https://x.y/?q=%s"));
+        for bad in ["", "kagi.com", "https://%s.com/", "%s", "javascript:%s", "file:///c/%s", "https://a.b/c d?q=%s", "https:///?q=%s"] {
+            assert_eq!(search_template(bad), None, "{bad}");
+        }
+        let mut s = Settings { engine: 99, ..Default::default() };
+        assert_eq!(s.search_base(), G);
+        s.search_own = own.into();
+        assert_eq!(s.search_base(), G); // not on the list
+        s.searches.push(own.into());
+        assert_eq!(s.search_base(), own);
+    }
+
+    #[test]
+    fn completes_known_sites() {
+        let v = |u: &str| Visit { url: u.into(), title: String::new(), time: 1 };
+        let h = vec![v("https://www.youtube.com/a"), v("https://www.youtube.com/b"), v("https://youth.org/"), v("http://localhost:3000/x"), v("http://localhost:3000/y"), v("madify://settings")];
+        let m = vec![Bookmark { url: "https://yo.example/p".into(), ..Default::default() }];
+        let got = |q: &str| complete(q, &m, &h);
+        assert_eq!(got("you"), Some(("youtube.com".into(), "https://www.youtube.com/".into())));
+        assert_eq!(got("YOu"), Some(("YOutube.com".into(), "https://www.youtube.com/".into())));
+        assert_eq!(got("www.yo"), Some(("www.youtube.com".into(), "https://www.youtube.com/".into())));
+        assert_eq!(got("yo.").map(|x| x.1).as_deref(), Some("https://yo.example/"));
+        assert_eq!(got("loc"), Some(("localhost:3000".into(), "http://localhost:3000/".into())));
+        // One visit is not enough, and neither is one letter. Nothing is left to add to a full name.
+        for q in ["yout h", "youth", "y", "", "youtube.com", "youtube.com/", "tube", "é1"] {
+            assert_eq!(got(q), None, "{q}");
+        }
     }
 
     #[test]
@@ -657,7 +842,7 @@ mod tests {
 
     #[test]
     fn simpan_muat_dan_berkas_rusak() {
-        let d = std::env::temp_dir().join(format!("Kiosy Browser-uji-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("madify-uji-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let s = Settings { engine: 2, ..Default::default() };
         assert!(save(&d, "a.json", &s) && save(&d, "a.json", &s));

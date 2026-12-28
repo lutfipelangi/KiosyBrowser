@@ -4,7 +4,7 @@ use super::ui::*;
 use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
-use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_SHARE_READ, FILE_SHARE_WRITE};
 
 #[derive(Clone, Copy, PartialEq)]
 enum State { Run, Paused, Done, Stopped }
@@ -27,6 +27,8 @@ pub struct Dl {
     /// Time spent downloading, without pauses.
     active: Duration,
     last: Instant,
+    /// Finished, but the file has since been moved or deleted.
+    gone: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -34,10 +36,20 @@ struct Saved { path: PathBuf, host: String, size: i64 }
 
 /// Delay after the last byte before a complete file counts as finished.
 const SETTLE: Duration = Duration::from_secs(2);
+/// Button number for clearing downloads whose file is gone.
+const TIDY: u8 = 6;
 
 /// The file at its final location has its full size. While downloading, the content is in a temporary file.
 fn complete(path: &std::path::Path, total: i64) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() as i64 == total)
+}
+
+/// The file is no longer there. Files on a network are not checked: a server that does not answer would freeze the
+/// window.
+fn missing(path: &std::path::Path) -> bool {
+    let root: std::path::PathBuf = path.components().take(2).collect();
+    let far = unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) } == 4; // DRIVE_REMOTE
+    !far && !path.as_os_str().to_string_lossy().starts_with("\\\\") && matches!(path.try_exists(), Ok(false))
 }
 
 /// Bytes per second from the trail (time, bytes). When data stops arriving, the number drops too.
@@ -148,6 +160,7 @@ impl Dl {
     fn info(&self) -> String {
         let (got, total, speed) = (size(self.got as f64), size(self.total as f64), size(self.speed));
         match self.state {
+            State::Done if self.gone => tr("Berkasnya sudah dipindah atau dihapus").into(),
             State::Run if self.whole() => trf("Memeriksa berkas…  ·  {}", &[&got]),
             State::Run if self.total > 0 && self.speed > 0.0 => {
                 trf("{} dari {}  ·  {}/dtk  ·  sisa {}", &[&got, &total, &speed, &left((self.total - self.got) as f64 / self.speed)])
@@ -164,6 +177,8 @@ impl Dl {
 }
 
 thread_local! {
+    /// When the finished files were last looked up.
+    static LOOKED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     /// Files being protected, the web engine's process id, and since when they are held.
     static HELD: std::cell::RefCell<Vec<(std::fs::File, u32, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -199,7 +214,7 @@ impl App {
         for d in load::<Vec<Saved>>(&self.dir, "unduhan.json").unwrap_or_default() {
             self.dls.push(Dl {
                 tab: 0, op: None, job: None, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
-                marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+                marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(), gone: false,
             });
         }
     }
@@ -219,7 +234,7 @@ impl App {
         let mut d = Dl {
             tab,
             host: host_of(&engine::dl_url(&op)).into(), op: Some(op), job: None, keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
-            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(), gone: false,
         };
         d.poll();
         self.dls.push(d);
@@ -231,7 +246,7 @@ impl App {
         let job = crate::media::start_download(item, cookie, &dir);
         let mut d = Dl {
             tab: 0, host: job.host.clone(), op: None, job: Some(job), keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
-            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(), gone: false,
         };
         d.poll();
         self.dls.push(d);
@@ -268,23 +283,62 @@ impl App {
     /// Refresh every download that has not finished.
     pub(super) fn dl_poll(&mut self) {
         let mut changed = false;
+        let mut ended = Vec::new();
         for d in self.dls.iter_mut().filter(|d| d.op.is_some() || d.job.is_some()) {
+            let before = d.state;
             let was = d.state == State::Done;
             if d.poll() {
                 d.op = None;
                 d.job = None;
             }
             changed |= was != (d.state == State::Done);
+            // Private windows and Ember tabs leave no file names in the notification center.
+            if d.keep && before != d.state {
+                let name = d.path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                match d.state {
+                    State::Done => ended.push(("Unduhan selesai", name, Some(d.path.clone()))),
+                    State::Stopped if d.why != "Dibatalkan" => ended.push(("Unduhan gagal", format!("{name}\n{}", tr(d.why)), None)),
+                    _ => {}
+                }
+            }
+        }
+        for (title, name, file) in ended {
+            self.tell(tr(title).into(), name, file);
         }
         if changed {
             self.save_dls();
         }
     }
 
+    /// Mark finished downloads whose file is gone, at most every two seconds.
+    fn dl_look(&mut self) {
+        if LOOKED.get().is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        for d in &mut self.dls {
+            d.gone = d.state == State::Done && missing(&d.path);
+        }
+        LOOKED.set(Some(Instant::now()));
+    }
+
+    /// Take every download whose file is gone off the list. No file is touched.
+    fn dl_tidy(&mut self) {
+        LOOKED.set(None);
+        self.dl_look();
+        self.dls.retain(|d| !d.gone);
+        self.save_dls();
+    }
+
     pub(super) fn dl_act(&mut self, i: usize, what: u8) {
+        if what == TIDY {
+            return self.dl_tidy();
+        }
         let Some(d) = self.dls.get_mut(i) else { return };
         match (what, &d.op) {
-            (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into())),
+            (0 | 3, _) if !d.path.exists() => {
+                LOOKED.set(None);
+                self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into()));
+            }
             (0, _) => unsafe {
                 windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
             },
@@ -307,8 +361,7 @@ impl App {
                 }
             }
             (3, _) => {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", d.path.display())).spawn();
+                show_file(&d.path);
             }
             // Files held by the security check are decided in the engine's own panel.
             (5, _) => {
@@ -355,6 +408,7 @@ impl App {
     }
 
     pub(super) fn paint_downloads(&mut self, buf: &Surface) {
+        self.dl_look();
         let c = Canvas::new(buf);
         let k = self.col();
         let dpi = self.dpi;
@@ -374,7 +428,13 @@ impl App {
         } else {
             trf("{} berkas", &[&n])
         };
-        self.hero(&c, rect(x, y0, w, s(88)), tr("Unduhan"), &sub, 0);
+        let gone = self.dls.iter().filter(|d| d.gone).count();
+        let bw = if gone > 0 { c.text_width(tr("Bersihkan yang hilang"), &self.fonts.semi) + s(62) } else { 0 };
+        let sub = if gone > 0 { format!("{sub}  ·  {}", trf("{} hilang", &[&gone])) } else { sub };
+        self.hero(&c, rect(x, y0, w, s(88)), tr("Unduhan"), &sub, bw);
+        if gone > 0 {
+            self.pill(&c, rect(x + w - s(20) - bw, y0 + s(25), bw, s(38)), "\u{E74D}", "Bersihkan yang hilang", Hit::Dl(0, TIDY), false);
+        }
         let y1 = y0 + s(100);
         if n == 0 {
             self.empty(&c, rect(x, y1, w, s(160)), "\u{E896}", tr("Belum ada unduhan"));
@@ -391,11 +451,13 @@ impl App {
             self.card(&c, &r, 0.0);
             let d = &self.dls[i];
             let (state, part, name, host, info, why) = (d.state, d.part(), d.name(), d.host.clone(), d.info(), d.why);
+            let gone = d.gone;
             let resumable = d.op.as_ref().is_some_and(engine::dl_can_resume);
             // buttons, from right to left
             let mut acts: Vec<(&str, &str, u8, bool)> = match state {
                 State::Run => vec![("\u{E711}", "Batal", 2, false), ("\u{E769}", "Jeda", 1, false)],
                 State::Paused => vec![("\u{E711}", "Batal", 2, false), ("\u{E768}", "Lanjut", 1, true)],
+                State::Done if gone => vec![("\u{E8BB}", "", 4, false)],
                 State::Done => vec![("\u{E8BB}", "", 4, false), ("\u{E8B7}", "Folder", 3, false), ("\u{E8A7}", "Buka", 0, false)],
                 State::Stopped => vec![("\u{E8BB}", "", 4, false)],
             };
@@ -426,10 +488,10 @@ impl App {
                 end -= pw + s(14);
             }
             let mut l = r.left + s(20);
-            c.text(&name, &RECT { left: l, top: r.top + mid - s(21), right: end - s(8), bottom: r.top + mid + s(1) }, &self.fonts.bold, k.text, LEFT);
+            c.text(&name, &RECT { left: l, top: r.top + mid - s(21), right: end - s(8), bottom: r.top + mid + s(1) }, &self.fonts.bold, if gone { k.dim } else { k.text }, LEFT);
             let info = if host.is_empty() { info } else { format!("{info}  ·  {host}") };
             let line = RECT { left: l, top: r.top + mid + s(1), right: end - s(8), bottom: r.top + mid + s(21) };
-            if state == State::Stopped {
+            if state == State::Stopped || gone {
                 c.text("\u{E7BA}", &RECT { right: l + s(16), ..line }, &self.fonts.icon, 0xe0263c, CENTER);
                 l += s(22);
             }
@@ -457,6 +519,17 @@ mod tests {
         assert!(complete(&f, 5) && !complete(&f, 6));
         std::fs::remove_file(&f).unwrap();
         assert!(!complete(&f, 5));
+    }
+
+    #[test]
+    fn berkas_hilang() {
+        let f = std::env::temp_dir().join(format!("madify-hilang-{}", std::process::id()));
+        std::fs::write(&f, [0; 5]).unwrap();
+        assert!(!missing(&f));
+        std::fs::remove_file(&f).unwrap();
+        assert!(missing(&f));
+        // A network path is never looked up, so it never counts as gone.
+        assert!(!missing(std::path::Path::new(r"\\madify.invalid\x\y.zip")));
     }
 
     #[test]

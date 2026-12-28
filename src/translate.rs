@@ -36,7 +36,7 @@ const BATCH_MAX_ITEMS: usize = 32;
 const BATCH_MAX_BYTES: usize = 6_000;
 /// Requests served at the same time; a page must not be able to start unlimited threads.
 const JOBS: usize = 4;
-const QUICK_MAX_CHARS: usize = 1_200;
+pub const QUICK_MAX_CHARS: usize = 4_000;
 
 fn find(want: &str) -> Option<&'static str> {
     TARGETS.iter().find(|(c, _)| c.eq_ignore_ascii_case(want)).map(|(c, _)| *c)
@@ -45,6 +45,14 @@ fn find(want: &str) -> Option<&'static str> {
 /// Target language. Empty or unknown: same as Kiosy Browser's interface.
 pub fn valid_target(want: &str) -> &'static str {
     find(want).or_else(|| find(code())).or_else(|| find(code().split('-').next()?)).unwrap_or("en")
+}
+
+/// The language of the Windows region, English when it is not on the list.
+fn windows_target() -> &'static str {
+    let mut b = [0u16; 85];
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut b) }.max(1) as usize;
+    let name = String::from_utf16_lossy(&b[..n - 1]);
+    find(&name).or_else(|| find(name.split('-').next()?)).unwrap_or("en")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -225,7 +233,13 @@ pub fn translate_quick(text: &str, target: &str, auto_flip: bool) -> Result<Quic
     let tl = valid_target(target);
     let res = fetch_quick(&clipped, tl)?;
     if auto_flip && same_lang(&res.src, tl) {
-        let alt = if same_lang(tl, "en") { valid_target("") } else { "en" };
+        let alt = if !same_lang(tl, "en") {
+            "en"
+        } else if same_lang(code(), "en") {
+            windows_target() // English text in an English Madify: the Windows region may name another language
+        } else {
+            valid_target("")
+        };
         if alt != tl {
             if let Ok(flipped) = fetch_quick(&clipped, alt) {
                 return Ok(flipped);
@@ -680,6 +694,13 @@ window.chrome.webview.addEventListener('message',ev=>{
   if(!m||!m.__Kiosy Browser_tr)return;
   if(m.cmd==='translate'){translatePage(m.tl);return;}
   if(m.cmd==='restore'){restorePage();return;}
+  if(m.cmd==='quick'){
+    // The point is in screen pixels.
+    const d=window.devicePixelRatio||1,x=m.x/d,y=m.y/d;
+    ST.lastSel=m.text;ST.lastRect={left:x,right:x,top:y,bottom:y,width:0,height:0};
+    openQuick(m.text,ST.lastRect,ST.tl,true);
+    return;
+  }
   if(m.cmd==='config'){
     if(m.tl)ST.tl=m.tl;
     if(typeof m.quick==='boolean'){ST.quick=m.quick;if(!ST.quick)hideQuick();}

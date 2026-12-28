@@ -2,14 +2,17 @@
 //! Kiosy Browser: a light browser for Windows. The window, tabs, and all built-in pages are drawn directly by Rust;
 //! WebView2 only starts when a site is opened.
 mod app;
+mod blocker;
 mod crx;
 mod engine;
 mod gfx;
 mod google;
 mod icon;
 mod inspeksi;
+mod keys;
 mod lang;
 mod media;
+mod note;
 mod passwords;
 mod scene;
 mod shell;
@@ -231,13 +234,15 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
         delete_word(m.hwnd);
         return true;
     }
+    // The search box of the bookmark page; other input boxes have no number of their own.
+    let seek = m.hwnd != edit && GetDlgCtrlID(m.hwnd) == app::SEEK_ID && is_edit(m.hwnd);
     // Enter and Esc in a dialog's input box apply to the dialog, not to the box.
     let key = VIRTUAL_KEY(m.wParam.0 as u16);
-    if m.message == WM_KEYDOWN && m.hwnd != edit && matches!(key, VK_RETURN | VK_ESCAPE) && is_edit(m.hwnd) {
+    if m.message == WM_KEYDOWN && m.hwnd != edit && !seek && matches!(key, VK_RETURN | VK_ESCAPE) && is_edit(m.hwnd) {
         dispatch(Ev::PopKey(key.0));
         return true;
     }
-    if m.hwnd != hwnd && m.hwnd != edit {
+    if m.hwnd != hwnd && m.hwnd != edit && !seek {
         return false;
     }
     if m.message == WM_LBUTTONDOWN && m.hwnd == edit && GetFocus() != edit {
@@ -259,6 +264,24 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
         dispatch(Ev::Cmd(c));
         return true;
     }
+    if m.hwnd != edit && m.message == WM_KEYDOWN {
+        let ctrl = down(VK_CONTROL);
+        let ev = match key {
+            VK_F if ctrl => Ev::SeekFocus,
+            VK_A if ctrl && seek => {
+                SendMessageW(m.hwnd, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
+                return true;
+            }
+            VK_RETURN if seek => Ev::SeekOpen,
+            VK_ESCAPE if seek => Ev::SeekClear,
+            // Home and End move the cursor while typing.
+            VK_HOME | VK_END if seek || ctrl => return false,
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_UP | VK_DOWN if !ctrl => Ev::Scroll(key.0),
+            _ => return false,
+        };
+        dispatch(ev);
+        return true;
+    }
     if m.hwnd == edit {
         // Ctrl+A: select all text in the address box. The Win32 EDIT control does not do this by itself, so we
         // send EM_SETSEL(0, -1) manually.
@@ -269,6 +292,12 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
         if VIRTUAL_KEY(vk) == VK_V && GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_SHIFT.0 as i32) < 0 {
             dispatch(Ev::PasteGo);
             return true;
+        }
+        // Vietnamese input programs erase letters with made-up Backspace keys, which have no scan code. The
+        // completed part has to go first, or the key would only remove that.
+        if VIRTUAL_KEY(vk) == VK_BACK && (m.lParam.0 >> 16) & 0xff == 0 {
+            dispatch(Ev::UrlRetype);
+            return false;
         }
         let ev = match VIRTUAL_KEY(vk) {
             VK_APPS => Ev::EditMenu,
@@ -423,6 +452,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         app::WM_EXT => dispatch(Ev::ExtMsg),
         app::WM_TRANSLATE => dispatch(Ev::TrMsg),
         app::WM_MEDIA => dispatch(Ev::MediaMsg),
+        app::WM_NOTE => dispatch(note::from_window(wp.0, lp.0)),
         app::WM_SYNC => dispatch(Ev::SyncDone),
         app::WM_UPDATE => dispatch(Ev::Update),
         WM_KEYDOWN => dispatch(Ev::Key(wp.0 as u16)),
@@ -446,6 +476,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 edit_side(HWND(lp.0 as _));
             }
             match code {
+                EN_CHANGE | EN_SETFOCUS | EN_KILLFOCUS if (wp.0 & 0xffff) as i32 == app::SEEK_ID => {
+                    if !SETTING_TEXT.get() {
+                        dispatch(Ev::Seek);
+                    }
+                }
                 EN_CHANGE if !SETTING_TEXT.get() => dispatch(Ev::UrlTyped),
                 EN_KILLFOCUS => dispatch(Ev::UrlBlur),
                 _ => {}
@@ -639,6 +674,9 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_CAPTURECHANGED => dispatch(Ev::PopKey(VK_ESCAPE.0)),
         WM_KEYDOWN => dispatch(Ev::PopKey(wp.0 as u16)),
+        // Keys with Alt arrive as system keys. Alt+F4 still closes the dialog.
+        WM_SYSKEYDOWN if app::KEYS_WAIT.get() && wp.0 as u16 != VK_F4.0 => dispatch(Ev::PopKey(wp.0 as u16)),
+        WM_SYSKEYUP | WM_SYSCHAR if app::KEYS_WAIT.get() => {}
         WM_ACTIVATE if wp.0 & 0xffff == 0 => dispatch(Ev::PopBlur),
         WM_CLOSE => dispatch(Ev::PopKey(VK_ESCAPE.0)),
         // Windows hides this window together with a minimized Kiosy Browser and shows it again afterwards, even when the
@@ -708,8 +746,34 @@ fn marks_dialog(owner: HWND, title: &str, save: bool) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&buf[..n]).into())
 }
 
+/// Shorten the file name until the whole path fits in the Windows dialog, which refuses to open with a longer one.
+/// The extension stays. `None`: the folder alone is already too long.
+fn fit_path(p: &std::path::Path) -> Option<PathBuf> {
+    const MAX: usize = 259;
+    let wide = |s: &str| s.encode_utf16().count();
+    let over = wide(&p.to_string_lossy()).saturating_sub(MAX);
+    if over == 0 {
+        return Some(p.into());
+    }
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut stem = p.file_stem()?.to_string_lossy().into_owned();
+    let keep = wide(&stem).checked_sub(over).filter(|n| *n > 0)?;
+    while wide(&stem) > keep {
+        stem.pop();
+    }
+    let stem = stem.trim_end();
+    (!stem.is_empty()).then(|| p.with_file_name(format!("{stem}{ext}")))
+}
+
 /// Dialog for where to save a download, starting from a suggested path. `over`: ask before replacing a file.
-pub fn save_file_as(owner: HWND, start: &std::path::Path, over: bool) -> Option<PathBuf> {
+/// `Ok(None)`: the user canceled. `Err`: Windows could not open the dialog.
+pub fn save_file_as(owner: HWND, start: &std::path::Path, over: bool) -> Result<Option<PathBuf>, ()> {
+    let short = fit_path(start).unwrap_or_else(|| start.file_name().unwrap_or_default().into());
+    // When the suggested folder is refused, try once more with only the name.
+    save_dialog(owner, &short, over).or_else(|_| save_dialog(owner, std::path::Path::new(short.file_name().unwrap_or_default()), over))
+}
+
+fn save_dialog(owner: HWND, start: &std::path::Path, over: bool) -> Result<Option<PathBuf>, ()> {
     use std::os::windows::ffi::OsStrExt;
     let mut buf = [0u16; 4096];
     for (d, c) in buf[..4095].iter_mut().zip(start.as_os_str().encode_wide()) {
@@ -732,10 +796,10 @@ pub fn save_file_as(owner: HWND, start: &std::path::Path, over: bool) -> Option<
         ..Default::default()
     };
     if !unsafe { GetSaveFileNameW(&mut o) }.as_bool() {
-        return None;
+        return if unsafe { CommDlgExtendedError() }.0 == 0 { Ok(None) } else { Err(()) };
     }
-    let n = buf.iter().position(|c| *c == 0)?;
-    Some(String::from_utf16_lossy(&buf[..n]).into())
+    let n = buf.iter().position(|c| *c == 0).ok_or(())?;
+    Ok(Some(String::from_utf16_lossy(&buf[..n]).into()))
 }
 
 pub fn pick_marks(owner: HWND) -> Option<PathBuf> {
@@ -855,4 +919,23 @@ fn pick_file(owner: HWND, title: &str, filter: &str) -> Option<PathBuf> {
     }
     let n = buf.iter().position(|c| *c == 0)?;
     Some(String::from_utf16_lossy(&buf[..n]).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_path;
+    use std::path::Path;
+
+    #[test]
+    fn long_names_fit_the_save_dialog() {
+        let len = |p: &Path| p.to_string_lossy().encode_utf16().count();
+        let short = Path::new("C:\\Users\\a\\Downloads\\x.pdf");
+        assert_eq!(fit_path(short).as_deref(), Some(short));
+        let dir = Path::new("C:\\Users\\a").join("d".repeat(80));
+        for name in ["x".repeat(240), "é–🌋".repeat(60)] {
+            let p = fit_path(&dir.join(name + ".pdf")).unwrap();
+            assert!(len(&p) <= 259 && p.parent() == Some(&dir) && p.extension().is_some_and(|e| e == "pdf"));
+        }
+        assert_eq!(fit_path(&Path::new("C:\\").join("d".repeat(300)).join("x.pdf")), None);
+    }
 }

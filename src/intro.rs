@@ -314,7 +314,7 @@ impl App {
             }
             2 => {
                 let names: Vec<&str> = ENGINES.iter().map(|e| e.0).collect();
-                self.pick_row(c, rect(l, yy, iw, rh), "Mesin pencari", "Dipakai saat ketikan bukan alamat", &names, self.set.engine, ENGINE);
+                self.pick_row(c, rect(l, yy, iw, rh), "Mesin pencari", "Dipakai saat ketikan bukan alamat", &names, self.engine_shown(), ENGINE);
                 yy += rh + s(10);
                 self.limit_row(c, rect(l, yy, iw, rh));
                 for (t, u, i) in [
