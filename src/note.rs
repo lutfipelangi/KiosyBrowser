@@ -91,7 +91,7 @@ fn windows(dir: &Path) -> Result<ToastNotifier> {
         let _ = std::fs::write(&icon, include_bytes!("../assets/icon.png"));
     }
     let key = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{APP}"));
-    for (name, v) in [(h!("DisplayName"), "Kiosy ".to_string()), (h!("IconUri"), icon.display().to_string())] {
+    for (name, v) in [(h!("DisplayName"), "Kiosy Browser".to_string()), (h!("IconUri"), icon.display().to_string())] {
         let v: Vec<u16> = v.encode_utf16().chain([0]).collect();
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, name, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2) }.ok()?;
     }

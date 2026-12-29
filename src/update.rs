@@ -16,7 +16,7 @@ pub enum Msg {
     Failed(String),
 }
 
-const SETUP: &str = "Kiosy Browser-Setup.exe";
+const SETUP: &str = "KiosyBrowser-Setup.exe";
 
 /// (release API address, trusted prefix of download addresses)
 pub fn source() -> Option<(String, String)> {
