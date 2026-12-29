@@ -1073,7 +1073,7 @@ pub fn downloads_dir() -> PathBuf {
 
 /// Where downloads go until the user picks a folder.
 pub fn default_dir() -> PathBuf {
-    downloads_dir().join("Madify Downloads")
+    downloads_dir().join("Kiosy  Downloads")
 }
 
 /// A name Windows accepts: no reserved characters, and no reserved device names.

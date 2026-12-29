@@ -49,7 +49,7 @@ pub const DNS: [(&str, &str, &str); 8] = [
 const SECTIONS: [(&str, &str, &str, &str); 10] = [
     ("Umum", "Bahasa, pencarian, dan browser default", "\u{E713}", "Sehari-hari"),
     ("Tampilan", "Tema, wallpaper, dan bentuk jendela", "\u{E790}", ""),
-    ("Tab", "Susunan tab, tab yang tidur, dan Tab Bara", "\u{E737}", ""),
+    ("Tab", "Susunan tab, tab yang tidur, dan Tab Kilat", "\u{E737}", ""),
     ("Unduhan", "Tempat berkas disimpan", "\u{E896}", ""),
     ("Privasi", "Iklan, pelacak, dan jejak", "\u{EA18}", "Perlindungan"),
     ("DNS", "Server alamat yang dipakai Kiosy Browser", "\u{E774}", ""),
@@ -1247,7 +1247,7 @@ impl App {
         let line = match burn {
             Some(end) => {
                 let left = end.saturating_duration_since(Instant::now()).as_secs();
-                trf("Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
+                trf("Tab Kilat  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
             }
             None => {
                 let hello = match t.wHour {
@@ -1330,7 +1330,7 @@ impl App {
         let by = top + h - s(52);
         let mut x = s(16);
         let count = engine::BLOCK_COUNT.get();
-        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
+        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Kilat").into(), Hit::Burn)];
         if count > 0 {
             chips.push(("\u{EA18}", trf("{} iklan dan pelacak diblokir", &[&count]), Hit::Shield));
         }
@@ -1625,10 +1625,10 @@ impl App {
                     }
                 }
                 self.set_button(c, f, "Padamkan", "Tidurkan semua tab lain sekarang, tanpa menutupnya", "Padamkan", 5, false);
-                self.group(f, "Tab Bara");
+                self.group(f, "Tab Kilat");
                 let sel = BURNS.iter().position(|v| *v == self.set.burn_min).unwrap_or(1);
-                self.set_pick(c, f, "Tab Bara: waktu hangus", "Tab privat yang menutup dirinya sendiri", &["5 menit", "10 menit", "30 menit", "1 jam"], sel, BURN);
-                self.set_button(c, f, "Buka Tab Bara", &trf("Riwayat dan cookie-nya ikut hangus. {}", &[&keys::text(Cmd::Burn)]), "Nyalakan", 4, false);
+                self.set_pick(c, f, "Tab Kilat: waktu hangus", "Tab privat yang menutup dirinya sendiri", &["5 menit", "10 menit", "30 menit", "1 jam"], sel, BURN);
+                self.set_button(c, f, "Buka Tab Kilat", &trf("Riwayat dan cookie-nya ikut hangus. {}", &[&keys::text(Cmd::Burn)]), "Nyalakan", 4, false);
             }
             LOADS_SEC => {
                 let to = if self.set.downloads.is_empty() { crate::media::default_dir().display().to_string() } else { self.set.downloads.clone() };
@@ -2433,7 +2433,7 @@ impl App {
                     let mut v = vec![
                         slim("\u{E710}", "Tab baru", Cmd::NewTab),
                         slim("\u{E727}", "Jendela privat", Cmd::Private),
-                        slim("\u{ECAD}", "Tab Bara", Cmd::Burn),
+                        slim("\u{ECAD}", "Tab Kilat", Cmd::Burn),
                         slim("\u{E7A7}", "Buka lagi tab tertutup", Cmd::Reopen),
                         sep(),
                         step("\u{E738}", "", Cmd::ZoomOut),

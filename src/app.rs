@@ -384,23 +384,23 @@ enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensio
 
 impl Page {
     const INTERNAL: [(Page, &'static str, &'static str); 7] = [
-        (Page::Home, "madify://home", "Tab baru"),
-        (Page::History, "madify://history", "Riwayat"),
-        (Page::Bookmarks, "madify://bookmarks", "Bookmark"),
-        (Page::Settings, "madify://settings", "Pengaturan"),
-        (Page::Memory, "madify://memory", "Pemakaian memori"),
-        (Page::Downloads, "madify://downloads", "Unduhan"),
-        (Page::Extensions, "madify://extensions", "Ekstensi"),
+        (Page::Home, "kiosy://home", "Tab baru"),
+        (Page::History, "kiosy://history", "Riwayat"),
+        (Page::Bookmarks, "kiosy://bookmarks", "Bookmark"),
+        (Page::Settings, "kiosy://settings", "Pengaturan"),
+        (Page::Memory, "kiosy://memory", "Pemakaian memori"),
+        (Page::Downloads, "kiosy://downloads", "Unduhan"),
+        (Page::Extensions, "kiosy://extensions", "Ekstensi"),
     ];
     fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
         // Old names from pre-release versions, so that saved tabs still open.
         let u = match u.as_str() {
-            "madify://riwayat" => "madify://history",
-            "madify://bookmark" => "madify://bookmarks",
-            "madify://pengaturan" => "madify://settings",
-            "madify://memori" => "madify://memory",
-            "madify://unduhan" => "madify://downloads",
+            "kiosy://riwayat" => "kiosy://history",
+            "kiosy://bookmark" => "kiosy://bookmarks",
+            "kiosy://pengaturan" => "kiosy://settings",
+            "kiosy://memori" => "kiosy://memory",
+            "kiosy://unduhan" => "kiosy://downloads",
             u => u,
         };
         Self::INTERNAL.iter().find(|p| p.1 == u).map_or(Page::Home, |p| p.0)
@@ -902,7 +902,7 @@ impl App {
         }
         if self.tabs.is_empty() {
             let own = self.ext_newtab().filter(|_| self.set.welcomed);
-            self.add_tab(own.as_deref().unwrap_or("madify://home"), "");
+            self.add_tab(own.as_deref().unwrap_or("kiosy://home"), "");
         }
         self.activate(self.active);
         if !self.private && !self.set.welcomed {
@@ -1152,7 +1152,7 @@ impl App {
     // ---- tabs ----
 
     fn add_tab(&mut self, url: &str, title: &str) -> usize {
-        let internal = url.starts_with("madify://");
+        let internal = url.starts_with("kiosy://");
         let id = self.next_id;
         self.next_id += 1;
         let blank = self.ext_newtab().filter(|u| u == url).unwrap_or_default();
@@ -1444,7 +1444,7 @@ impl App {
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
-        if url.to_ascii_lowercase().starts_with("madify://") {
+        if url.to_ascii_lowercase().starts_with("kiosy://") {
             self.cur().page = Page::from_url(url);
             self.entered_page();
         } else {
@@ -1470,7 +1470,7 @@ impl App {
     }
 
     fn open_page(&mut self, p: Page) {
-        let url = p.info().map_or("madify://home", |x| x.1);
+        let url = p.info().map_or("kiosy://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
         } else if self.cur().page == Page::Home && self.cur().view.is_none() && self.cur().burn.is_none() {
@@ -2781,14 +2781,14 @@ impl App {
         match c {
             Cmd::NewTab => {
                 let own = self.ext_newtab();
-                let i = self.add_tab(own.as_deref().unwrap_or("madify://home"), "");
+                let i = self.add_tab(own.as_deref().unwrap_or("kiosy://home"), "");
                 self.activate(i);
                 if own.is_some() {
                     self.focus_url();
                 }
             }
             Cmd::Burn => {
-                let i = self.add_tab("madify://home", "");
+                let i = self.add_tab("kiosy://home", "");
                 self.tabs[i].burn = Some(self.fuse());
                 self.activate(i);
             }
@@ -3035,7 +3035,7 @@ impl App {
     fn burn_out(&mut self) -> bool {
         while let Some(i) = self.tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= Instant::now())) {
             if self.tabs.len() == 1 {
-                self.add_tab("madify://home", "");
+                self.add_tab("kiosy://home", "");
             }
             self.close(i, true);
         }
@@ -3890,9 +3890,9 @@ mod tests {
 
     #[test]
     fn halaman_internal() {
-        assert!(Page::from_url("madify://HISTORY/") == Page::History);
-        assert!(Page::from_url("madify://pengaturan") == Page::Settings);
-        assert!(Page::from_url("madify://ngawur") == Page::Home);
+        assert!(Page::from_url("kiosy://HISTORY/") == Page::History);
+        assert!(Page::from_url("kiosy://pengaturan") == Page::Settings);
+        assert!(Page::from_url("kiosy://ngawur") == Page::Home);
         assert_eq!(cr(0x112233).0, 0x332211);
     }
 }

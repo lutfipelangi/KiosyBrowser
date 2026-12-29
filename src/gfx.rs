@@ -345,32 +345,52 @@ impl Canvas {
         }
     }
 
-    /// The Kiosy Browser volcano as a silhouette with two streams of lava, `r` = the area it stands in.
+    /// Kiosy Browser deep-space motif: ringed planet with subtle stars, `r` = the area it sits in.
     pub fn volcano(&self, r: &RECT, argb: u32, lava: u32) {
         // drawn on a grid of 260 x 84
-        const HILL: [(f32, f32); 11] = [
-            (0., 84.), (54., 67.), (88., 47.), (114., 19.), (123., 23.), (135., 18.), (145., 22.), (154., 19.),
-            (178., 46.), (214., 67.), (260., 84.),
-        ];
-        const LAVA: [[(f32, f32); 4]; 2] = [[(128., 21.), (123., 36.), (130., 50.), (125., 65.)], [(140., 20.), (148., 35.), (145., 46.), (154., 59.)]];
         let r = self.at(r);
         let (kx, ky) = ((r.right - r.left) as f32 / 260.0, (r.bottom - r.top) as f32 / 84.0);
-        let put = |p: &(f32, f32)| PointF { X: r.left as f32 + p.0 * kx, Y: r.top as f32 + p.1 * ky };
+        let px = |x: f32| r.left as f32 + x * kx;
+        let py = |y: f32| r.top as f32 + y * ky;
         unsafe {
-            let hill: Vec<PointF> = HILL.iter().map(put).collect();
             let mut brush = null_mut();
             GdipCreateSolidFill(argb, &mut brush);
-            GdipFillPolygon(self.g, brush as _, hill.as_ptr(), hill.len() as i32, FillModeAlternate);
+            // Main planet body
+            GdipFillEllipse(self.g, brush as _, px(122.), py(24.), 48. * kx, 48. * ky);
+            // Distant moon
+            GdipFillEllipse(self.g, brush as _, px(208.), py(18.), 12. * kx, 12. * ky);
             GdipDeleteBrush(brush as _);
+
+            // Orbital ring & subtle starlight using accent color (`lava`)
             let mut pen = null_mut();
             GdipCreatePen1(lava, 1.8 * ky, UnitPixel, &mut pen);
             GdipSetPenStartCap(pen, LineCapRound);
             GdipSetPenEndCap(pen, LineCapRound);
-            for line in &LAVA {
-                let line: Vec<PointF> = line.iter().map(put).collect();
-                GdipDrawLines(self.g, pen, line.as_ptr(), line.len() as i32);
-            }
+            let ring_pts: [PointF; 5] = [
+                PointF { X: px(92.), Y: py(60.) },
+                PointF { X: px(120.), Y: py(52.) },
+                PointF { X: px(146.), Y: py(48.) },
+                PointF { X: px(174.), Y: py(40.) },
+                PointF { X: px(198.), Y: py(30.) },
+            ];
+            GdipDrawLines(self.g, pen, ring_pts.as_ptr(), ring_pts.len() as i32);
             GdipDeletePen(pen);
+
+            // Tiny stars scattered around the space header
+            let mut star_brush = null_mut();
+            GdipCreateSolidFill(lava, &mut star_brush);
+            const STARS: [(f32, f32, f32); 6] = [
+                (44., 26., 3.0),
+                (76., 18., 2.2),
+                (98., 34., 1.8),
+                (182., 62., 2.4),
+                (224., 52., 3.0),
+                (244., 24., 2.0),
+            ];
+            for (sx, sy, sz) in STARS {
+                GdipFillEllipse(self.g, star_brush as _, px(sx), py(sy), sz * kx, sz * ky);
+            }
+            GdipDeleteBrush(star_brush as _);
         }
     }
 

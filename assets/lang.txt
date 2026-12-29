@@ -37,8 +37,8 @@ Polos|Blank|En blanco|纯色空白|فارغة|Trống|Без рисунка
 Gambar sendiri|Your own image|Tu propia imagen|自定义图片|صورتك الخاصة|Ảnh của riêng bạn|Собственное изображение
 Sudah hemat|Already lean|Ya optimizado|已是最省|خفيف بالفعل|Đã tối ưu|Уже оптимально
 Padam…|Dousing…|Apagando…|休眠中…|جارٍ الإخماد…|Đang cho ngủ…|Усыпление…
-Tab Bara|Ember tab|Pestaña Brasa|余烬标签页|علامة الجمر|Tab tự hủy|Ember
-Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat|Ember tab  ·  burns out in {} min  ·  no history|Pestaña Brasa  ·  se apaga en {} min  ·  sin historial|余烬标签页  ·  {} 分钟后燃尽  ·  不留历史|علامة الجمر  ·  تحترق خلال {} دقيقة  ·  بلا سجل|Tab tự hủy  ·  tự đóng sau {} phút  ·  không lưu lịch sử|Вкладка Ember · сгорает через {} мин · нет истории
+Tab Kilat|Ember tab|Pestaña Brasa|余烬标签页|علامة الجمر|Tab tự hủy|Ember
+Tab Kilat  ·  hangus dalam {} menit  ·  tanpa riwayat|Ember tab  ·  burns out in {} min  ·  no history|Pestaña Brasa  ·  se apaga en {} min  ·  sin historial|余烬标签页  ·  {} 分钟后燃尽  ·  不留历史|علامة الجمر  ·  تحترق خلال {} دقيقة  ·  بلا سجل|Tab tự hủy  ·  tự đóng sau {} phút  ·  không lưu lịch sử|Вкладка Ember · сгорает через {} мин · нет истории
 Selamat pagi|Good morning|Buenos días|早上好|صباح الخير|Chào buổi sáng|Доброе утро
 Selamat siang|Good afternoon|Buenas tardes|下午好|مساء الخير|Chào buổi trưa|Добрый день
 Selamat sore|Good afternoon|Buenas tardes|下午好|مساء الخير|Chào buổi chiều|Добрый день
@@ -60,9 +60,9 @@ Lava di wallpaper Kawah membesar saat memori naik, langitnya ikut jam|Lava grows
 10 menit|10 min|10 min|10 分钟|10 دقائق|10 phút|10 мин
 30 menit|30 min|30 min|30 分钟|30 دقيقة|30 phút|30 мин
 1 jam|1 hour|1 hora|1 小时|ساعة واحدة|1 giờ|1 час
-Tab Bara: waktu hangus|Ember tab: burn time|Pestaña Brasa: duración|余烬标签页：燃尽时间|علامة الجمر: وقت الاحتراق|Tab tự hủy: thời gian tự đóng|Вкладка Ember: время горения
+Tab Kilat: waktu hangus|Ember tab: burn time|Pestaña Brasa: duración|余烬标签页：燃尽时间|علامة الجمر: وقت الاحتراق|Tab tự hủy: thời gian tự đóng|Вкладка Ember: время горения
 Tab privat yang menutup dirinya sendiri|A private tab that closes itself|Una pestaña privada que se cierra sola|会自动关闭的私密标签页|علامة تبويب خاصة تغلق نفسها بنفسها|Tab riêng tư tự động đóng|Приватная вкладка, которая закрывается сама
-Buka Tab Bara|Open an Ember tab|Abrir una pestaña Brasa|打开余烬标签页|افتح علامة جمر|Mở tab tự hủy|Открыть вкладку Ember
+Buka Tab Kilat|Open an Ember tab|Abrir una pestaña Brasa|打开余烬标签页|افتح علامة جمر|Mở tab tự hủy|Открыть вкладку Ember
 Riwayat dan cookie-nya ikut hangus. {}|History and cookies burn with it. {}|El historial y las cookies se queman con ella. {}|历史和 Cookie 一并销毁。{}|يحترق معها السجل وملفات تعريف الارتباط. {}|Lịch sử và cookie bị xóa theo. {}|История и файлы cookie сгорают вместе с ней. {}
 Nyalakan|Light it|Encender|点燃|أشعلها|Bật lên|Зажечь
 Padamkan|Douse|Apagar|休眠|إخماد|Cho ngủ|Усыпить
@@ -546,7 +546,7 @@ Tampilkan sedikit|Show fewer|Ver menos|收起|عرض أقل|Thu gọn|Показ
 Pilih gambar|Choose image|Elegir imagen|选择图片|اختيار صورة|Chọn ảnh|Выбрать изображение
 Bahasa, pencarian, dan browser default|Language, search, and default browser|Idioma, búsqueda y navegador predeterminado|语言、搜索和默认浏览器|اللغة والبحث والمتصفح الافتراضي|Ngôn ngữ, tìm kiếm và trình duyệt mặc định|Язык, поиск и браузер по умолчанию
 Tema, wallpaper, dan bentuk jendela|Theme, wallpaper, and window layout|Tema, fondo y aspecto de la ventana|主题、壁纸和窗口外观|السمة والخلفية وشكل النافذة|Chủ đề, hình nền và giao diện cửa sổ|Тема, обои и вид окна
-Susunan tab, tab yang tidur, dan Tab Bara|Tab layout, sleeping tabs, and Ember tabs|Disposición, pestañas en reposo y pestañas Brasa|标签页布局、休眠标签页和余烬标签页|ترتيب العلامات والعلامات النائمة وعلامات الجمر|Bố cục tab, tab đang ngủ và tab tự hủy|Расположение, спящие вкладки и вкладки Ember
+Susunan tab, tab yang tidur, dan Tab Kilat|Tab layout, sleeping tabs, and Ember tabs|Disposición, pestañas en reposo y pestañas Brasa|标签页布局、休眠标签页和余烬标签页|ترتيب العلامات والعلامات النائمة وعلامات الجمر|Bố cục tab, tab đang ngủ và tab tự hủy|Расположение, спящие вкладки и вкладки Ember
 Tempat berkas disimpan|Where files are saved|Dónde se guardan los archivos|文件保存位置|مكان حفظ الملفات|Nơi lưu tệp|Где сохраняются файлы
 Memori, cache, dan akselerasi|Memory, cache, and acceleration|Memoria, caché y aceleración|内存、缓存和加速|الذاكرة والتخزين المؤقت والتسريع|Bộ nhớ, bộ nhớ đệm và tăng tốc|Память, кеш и ускорение
 Profil, impor, dan ekspor|Profile, import, and export|Perfil, importación y exportación|资料、导入和导出|الملف الشخصي والاستيراد والتصدير|Hồ sơ, nhập và xuất|Профиль, импорт и экспорт

@@ -91,7 +91,7 @@ fn windows(dir: &Path) -> Result<ToastNotifier> {
         let _ = std::fs::write(&icon, include_bytes!("../assets/icon.png"));
     }
     let key = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{APP}"));
-    for (name, v) in [(h!("DisplayName"), "Madify".to_string()), (h!("IconUri"), icon.display().to_string())] {
+    for (name, v) in [(h!("DisplayName"), "Kiosy ".to_string()), (h!("IconUri"), icon.display().to_string())] {
         let v: Vec<u16> = v.encode_utf16().chain([0]).collect();
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, name, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2) }.ok()?;
     }
@@ -236,7 +236,7 @@ mod tests {
     fn origins() {
         assert_eq!(origin("https://web.whatsapp.com/a?b#c"), Some("https://web.whatsapp.com"));
         assert_eq!(origin("http://127.0.0.1:80"), Some("http://127.0.0.1:80"));
-        assert_eq!(origin("madify://home"), None);
+        assert_eq!(origin("kiosy://home"), None);
         assert_eq!(origin("https://"), None);
     }
 }

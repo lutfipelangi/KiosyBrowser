@@ -365,7 +365,7 @@ pub fn one_line(t: &str) -> String {
 pub fn resolve(input: &str, base: &str) -> String {
     let text = input.trim();
     let lower = text.to_ascii_lowercase();
-    if ["http://", "https://", "file:///", "madify://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
+    if ["http://", "https://", "file:///", "kiosy://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
         || lower == "about:blank"
     {
         return text.to_string();
@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn completes_known_sites() {
         let v = |u: &str| Visit { url: u.into(), title: String::new(), time: 1 };
-        let h = vec![v("https://www.youtube.com/a"), v("https://www.youtube.com/b"), v("https://youth.org/"), v("http://localhost:3000/x"), v("http://localhost:3000/y"), v("madify://settings")];
+        let h = vec![v("https://www.youtube.com/a"), v("https://www.youtube.com/b"), v("https://youth.org/"), v("http://localhost:3000/x"), v("http://localhost:3000/y"), v("kiosy://settings")];
         let m = vec![Bookmark { url: "https://yo.example/p".into(), ..Default::default() }];
         let got = |q: &str| complete(q, &m, &h);
         assert_eq!(got("you"), Some(("youtube.com".into(), "https://www.youtube.com/".into())));
