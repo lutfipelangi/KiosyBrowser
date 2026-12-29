@@ -117,7 +117,7 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Kiosy Browser tidak membukanya")),
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
@@ -1077,7 +1077,7 @@ impl View {
                 serde_json::json!([
                     { "brand": "Chromium", "version": engine },
                     { "brand": "Google Chrome", "version": engine },
-                    { "brand": "Madify", "version": own },
+                    { "brand": "Kiosy Browser", "version": own },
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
@@ -1821,7 +1821,7 @@ const g=Object.getOwnPropertyDescriptor(P,'brands'),h=P.getHighEntropyValues,j=P
 cv=l=>{const c=l.find(b=>/Chromium/.test(b.brand));return c?c.version:'$MAJOR'},
 f=(l,v)=>{let o=l.filter(b=>!/Edge/.test(b.brand));
 if(!o.some(b=>/Google Chrome/.test(b.brand)))o=o.concat({brand:'Google Chrome',version:cv(l)});
-if(!o.some(b=>/Madify/.test(b.brand)))o=o.concat({brand:'Madify',version:v});return o},
+if(!o.some(b=>/Madify/.test(b.brand)))o=o.concat({brand:'Kiosy Browser',version:v});return o},
 w=o=>{if(o.brands)o.brands=f(o.brands,'$MAJOR');if(o.fullVersionList)o.fullVersionList=f(o.fullVersionList,'$FULL');return o};
 Object.defineProperty(P,'brands',{...g,get(){return f(g.get.call(this),'$MAJOR')}});
 P.getHighEntropyValues=function(x){return h.call(this,x).then(w)};P.toJSON=function(){return w(j.call(this))}})()"#;
@@ -1978,7 +1978,7 @@ fn private_bytes(pid: u32) -> Option<u64> {
 
 /// Process names and their private memory (the same number as the Memory column in Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
-    let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
+    let mut out = vec![("Aplikasi Kiosy Browser (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
     let Some(list) = env
         .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
         .and_then(|e| unsafe { e.GetProcessInfos().ok() })

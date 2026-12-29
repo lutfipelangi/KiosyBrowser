@@ -52,7 +52,7 @@ const SECTIONS: [(&str, &str, &str, &str); 10] = [
     ("Tab", "Susunan tab, tab yang tidur, dan Tab Bara", "\u{E737}", ""),
     ("Unduhan", "Tempat berkas disimpan", "\u{E896}", ""),
     ("Privasi", "Iklan, pelacak, dan jejak", "\u{EA18}", "Perlindungan"),
-    ("DNS", "Server alamat yang dipakai Madify", "\u{E774}", ""),
+    ("DNS", "Server alamat yang dipakai Kiosy Browser", "\u{E774}", ""),
     ("Performa", "Memori, cache, dan akselerasi", "\u{EC4A}", "Lainnya"),
     ("Pintasan", "Semua tombol cepat", "\u{E765}", ""),
     ("Akun dan data", "Profil, impor, dan ekspor", "\u{E77B}", ""),
@@ -755,8 +755,8 @@ impl App {
             let b = rect(close.left - s(8) - bw, r.top + s(9), bw, s(36));
             self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.fetching);
             let l = r.left + s(62);
-            c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
-            let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");
+            c.text(&trf("Kiosy Browser {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
+            let sub = tr("Kiosy Browser dibuka ulang setelah diperbarui, tab kamu tetap ada");
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 
@@ -1546,12 +1546,12 @@ impl App {
         let right = f.x + f.w;
         match sec {
             GENERAL => {
-                self.set_pick(c, f, "Bahasa", "Bahasa halaman web ikut berubah setelah Madify dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
+                self.set_pick(c, f, "Bahasa", "Bahasa halaman web ikut berubah setelah Kiosy Browser dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
                 if crate::store::package().is_none() {
                     if self.is_default {
-                        self.set_note(c, f, "Browser default", "Tautan dari aplikasi lain dibuka di Madify");
+                        self.set_note(c, f, "Browser default", "Tautan dari aplikasi lain dibuka di Kiosy Browser");
                     } else {
-                        self.set_button(c, f, "Browser default", "Buka pengaturan Windows, lalu pilih Madify", "Jadikan default", 8, false);
+                        self.set_button(c, f, "Browser default", "Buka pengaturan Windows, lalu pilih Kiosy Browser", "Jadikan default", 8, false);
                     }
                 }
                 self.group(f, "Pencarian");
@@ -1590,7 +1590,7 @@ impl App {
                 let sel = SCALES.iter().position(|v| *v == self.set.scale).unwrap_or(1);
                 self.set_pick(c, f, "Ukuran tampilan", "Tab, toolbar, dan menu. Halaman web tidak ikut", &["90%", "100%", "110%", "125%", "150%"], sel, SCALE);
                 self.set_toggle(c, f, "Tampilan ringkas", "Bar tab dan toolbar lebih pendek, halaman lebih luas", 10);
-                self.set_toggle(c, f, "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Madify memakai warna gelap", 15);
+                self.set_toggle(c, f, "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Kiosy Browser memakai warna gelap", 15);
                 self.set_button(c, f, "Tombol toolbar", "Pilih tombol yang tampil, atau klik kanan di toolbar", "Atur", 11, false);
                 self.set_button(c, f, "Halaman awal", "Pilih yang tampil: jam, sapaan, bookmark, dan tombol", "Atur", 12, false);
                 self.set_toggle(c, f, "Bar bookmark", "Deretan bookmark di bawah kotak alamat", 1);
@@ -1605,7 +1605,7 @@ impl App {
                     let sel = if self.set.side_shut { 0 } else if self.set.side_slim { 2 } else { 1 };
                     self.set_pick(c, f, "Panel tab vertikal", "Arahkan kursor ke tepi kiri jendela untuk membukanya", &["Buka saat disentuh", "Selalu terbuka", "Hanya ikon"], sel, SIDE);
                 }
-                self.set_toggle(c, f, "Pulihkan tab saat Madify dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
+                self.set_toggle(c, f, "Pulihkan tab saat Kiosy Browser dibuka", "Halaman baru dimuat ketika tabnya diklik", 2);
                 self.group(f, "Tab yang tidur");
                 let sel = SLEEPS.iter().position(|v| *v == self.set.sleep_secs).unwrap_or(1);
                 self.set_pick(c, f, "Tidurkan tab", "Kecuali yang bersuara atau mengunduh", &["15 dtk", "30 dtk", "1 mnt", "5 mnt"], sel, SLEEP);
@@ -1637,11 +1637,11 @@ impl App {
             }
             PRIVACY => {
                 let n = engine::BLOCK_COUNT.get();
-                self.set_toggle(c, f, "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Madify dibuka", &[&n]), 0);
+                self.set_toggle(c, f, "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Kiosy Browser dibuka", &[&n]), 0);
                 self.set_toggle(c, f, "Tahan video otomatis", "Video dan suara menunggu sampai kamu mengeklik halamannya", 12);
                 self.set_toggle(c, f, "Notifikasi Windows", "Pesan dari situs yang kamu izinkan, unduhan selesai, dan versi baru", 17);
                 self.set_button(c, f, "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
-                self.set_button(c, f, "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Madify", "Hapus data", 1, false);
+                self.set_button(c, f, "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Kiosy Browser", "Hapus data", 1, false);
             }
             DNS_SEC => {
                 if self.want(f, &DNS.map(|d| d.0)) {
@@ -1663,7 +1663,7 @@ impl App {
                     let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
                     let unloaded = self.tabs.iter().filter(|t| t.page == Page::Web && t.view.is_none()).count();
                     let own = self.mem.first().map_or(0.0, |m| m.1 as f64 / 1048576.0);
-                    c.text(&trf("Aplikasi Madify {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(tx, y + s(48), tw, s(22)), &self.fonts.ui, k.dim, LEFT);
+                    c.text(&trf("Aplikasi Kiosy Browser {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(tx, y + s(48), tw, s(22)), &self.fonts.ui, k.dim, LEFT);
                     c.text(&trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]), &rect(tx, y + s(70), tw, s(22)), &self.fonts.ui, k.dim, LEFT);
                     self.pill(c, rect(right - bw, y + s(31), bw, s(38)), "\u{E950}", "Rincian", Hit::Set(BUTTON, 2), false);
                 }
@@ -1733,18 +1733,18 @@ impl App {
                 self.set_button(c, f, "Folder data", &dir, "Buka folder", 3, false);
             }
             _ => {
-                f.also = "Madify WebView2";
+                f.also = "Kiosy Browser WebView2";
                 let v = trf("Versi {}", &[&env!("CARGO_PKG_VERSION")]);
                 if self.want(f, &[&v]) {
                     let y = self.next(c, f, s(112)).top;
                     c.logo(f.x, y + s(4), s(84));
-                    c.text("Madify", &rect(f.x + s(108), y + s(2), f.w - s(108), s(40)), &self.fonts.head, k.text, LEFT);
+                    c.text("Kiosy Browser", &rect(f.x + s(108), y + s(2), f.w - s(108), s(40)), &self.fonts.head, k.text, LEFT);
                     c.text(&v, &rect(f.x + s(108), y + s(42), f.w - s(108), s(24)), &self.fonts.bold, ac, LEFT);
                     let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}", &[&engine::version()]);
                     c.text(&e, &rect(f.x + s(108), y + s(66), f.w - s(108), s(24)), &self.fonts.ui, k.dim, LEFT);
                 }
                 if crate::store::package().is_none() {
-                    self.set_toggle(c, f, "Beri tahu versi baru", "Madify menanyakan rilis terbaru ke GitHub", 4);
+                    self.set_toggle(c, f, "Beri tahu versi baru", "Kiosy Browser menanyakan rilis terbaru ke GitHub", 4);
                 }
                 self.set_button(c, f, "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
             }
@@ -2043,7 +2043,7 @@ impl App {
         if self.env.is_some() && engine::dns_active() != self.dns_url() {
             self.button_row(c, r, "Terapkan sekarang", "Semua halaman yang terbuka akan dimuat ulang", "Terapkan", 7, true);
         } else {
-            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Madify" };
+            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Kiosy Browser" };
             let t = if self.set.dns == 0 { "DNS bawaan sistem dipakai" } else { "DNS pilihanmu dipakai" };
             self.row_card(c, r, t, safe, r.right - s(18), 0.0);
         }
@@ -2805,7 +2805,7 @@ impl App {
                     self.open_ask("Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.".into(), "Hapus", Some(Ev::ClearHistory), true)
                 }
                 Modal::ConfirmClearData => self.open_ask(
-                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Madify.".into(),
+                    "Hapus semua cookie, cache, data situs, dan password tersimpan? Kamu akan keluar dari semua akun di Kiosy Browser.".into(),
                     "Hapus",
                     Some(Ev::ClearData),
                     true,
@@ -3516,7 +3516,7 @@ impl App {
                                 c.round(&rect(r.left + s(12), r.top + s(11), s(44), s(44)), s(14), 0xf01a1522);
                                 c.logo(r.left + s(19), r.top + s(18), s(30));
                             }
-                            let who = self.account.as_ref().map_or("Madify", |a| &a.name);
+                            let who = self.account.as_ref().map_or("Kiosy Browser", |a| &a.name);
                             c.text(who, &rect(r.left + s(68), r.top + s(10), s(200), s(26)), &self.fonts.title, 0xffffff, LEFT);
                             c.text(&it.text, &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) }, &self.fonts.small, 0xffffff, LEFT);
                             continue;

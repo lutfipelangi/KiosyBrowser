@@ -3858,7 +3858,7 @@ fn run_modal(m: Modal) {
             }
         }
         Modal::Msg(t) => unsafe {
-            MessageBoxW(Some(MAIN.get()), &HSTRING::from(t), w!("Madify"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(Some(MAIN.get()), &HSTRING::from(t), w!("Kiosy Browser"), MB_OK | MB_ICONINFORMATION);
         },
         Modal::Private => {
             let r = std::env::current_exe().and_then(|e| {

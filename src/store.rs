@@ -242,7 +242,7 @@ fn base_dir() -> PathBuf {
             return d;
         }
     }
-    local.join("Madify")
+    local.join("Kiosy Browser")
 }
 
 /// Strip unsafe characters from a profile name (prevents leaving the folder, limits the length).
