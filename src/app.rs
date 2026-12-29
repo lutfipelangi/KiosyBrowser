@@ -1284,7 +1284,7 @@ impl App {
         if let Err(e) = self.start_env() {
             self.env_failed(&e);
         } else if !self.private && (self.grab != self.want_grab() || self.engine_differs()) {
-            self.modals.push(Modal::Msg(tr("Setelan mesin web belum berlaku karena jendela privat masih terbuka. Tutup jendela privat, lalu buka ulang Madify.").into()));
+            self.modals.push(Modal::Msg(tr("Setelan mesin web belum berlaku karena jendela privat masih terbuka. Tutup jendela privat, lalu buka ulang Kiosy Browser.").into()));
         }
     }
 
@@ -1372,7 +1372,7 @@ impl App {
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
             update::Msg::News(n) => {
-                self.tell(trf("Madify {} sudah tersedia", &[&n.version]), tr("Klik untuk membuka Madify dan memperbarui.").into(), None);
+                self.tell(trf("Kiosy Browser {} sudah tersedia", &[&n.version]), tr("Klik untuk membuka Kiosy Browser dan memperbarui.").into(), None);
                 self.news = Some(n);
             }
             update::Msg::Ready(setup) => {
@@ -1571,7 +1571,7 @@ impl App {
         let ok = store::save(dir, name, v);
         if !ok && !*warned {
             *warned = true;
-            modals.push(Modal::Msg(tr("Data Madify gagal disimpan. Periksa ruang kosong di disk.").into()));
+            modals.push(Modal::Msg(tr("Data Kiosy Browser gagal disimpan. Periksa ruang kosong di disk.").into()));
         }
         ok
     }
@@ -2855,7 +2855,7 @@ impl App {
                 match &t.view {
                     Some(_) if t.media_wait > 0 => {}
                     Some(_) if t.page == Page::Web && crate::media::refused(&t.url) => {
-                        self.modals.push(Modal::Msg(tr("YouTube tidak mengizinkan unduhan, jadi Madify tidak menyediakannya di sini.").into()));
+                        self.modals.push(Modal::Msg(tr("YouTube tidak mengizinkan unduhan, jadi Kiosy Browser tidak menyediakannya di sini.").into()));
                     }
                     Some(v) if t.page == Page::Web && t.url.starts_with("http") => {
                         t.media_wait = 1;
@@ -3210,7 +3210,7 @@ impl App {
             self.set_edit(&now.1);
             self.shown_url = now;
         }
-        let title = format!("{} - Madify{}", self.tabs[active].label(), if self.private { " (Privat)" } else { "" });
+        let title = format!("{} - Kiosy Browser{}", self.tabs[active].label(), if self.private { " (Privat)" } else { "" });
         unsafe {
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(self.hwnd, &mut buf) as usize;
