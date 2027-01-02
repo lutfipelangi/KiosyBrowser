@@ -26,15 +26,15 @@ pub struct Config {
     user: String,
 }
 
-/// Madify's Client ID. It is public: it appears in the address of the sign-in page.
+/// Kiosy's Client ID. It is public: it appears in the address of the sign-in page.
 const CLIENT_ID: &str = "777756299483-cto76p1607tklavl1kfi418hd6nlncbn.apps.googleusercontent.com";
 
 /// The helper that adds the client secret to token requests (see the server folder), so that the secret is never
 /// part of the app. Sign-in is off while this is empty.
-const SERVER: &str = "https://madify-login.madriztra.workers.dev";
+const SERVER: &str = "https://kiosy-login.madriztra.workers.dev";
 
 /// The sign-in setup: a google.json (a file from Google Cloud) in the data folder or next to the exe when there is
-/// one, otherwise Madify's own Client ID with the helper.
+/// one, otherwise Kiosy's own Client ID with the helper.
 pub fn config(dir: &Path) -> Option<Config> {
     let exe = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("google.json")));
     let raw = [Some(dir.join("google.json")), exe].into_iter().flatten().find_map(|p| std::fs::read(p).ok());

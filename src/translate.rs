@@ -236,7 +236,7 @@ pub fn translate_quick(text: &str, target: &str, auto_flip: bool) -> Result<Quic
         let alt = if !same_lang(tl, "en") {
             "en"
         } else if same_lang(code(), "en") {
-            windows_target() // English text in an English Madify: the Windows region may name another language
+            windows_target() // English text in an English Kiosy: the Windows region may name another language
         } else {
             valid_target("")
         };

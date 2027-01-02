@@ -2,6 +2,9 @@
 //! widgets here except the address box.
 use super::*;
 
+/// Names of the group colors, in the order of `App::GROUP_COLS`.
+const GROUP_NAMES: [&str; 6] = ["Merah", "Oranye", "Kuning", "Hijau", "Biru", "Ungu"];
+
 /// `group` marker on the Rename popup that means "create a new profile" instead of renaming a group.
 const PROFILE_NEW: u8 = 255;
 pub(super) const FOLDER_NEW: u8 = 254;
@@ -9,8 +12,12 @@ const AWAKE_NEW: u8 = 252;
 /// Add one of the user's own search engines, or edit it when `search_for` is set.
 pub(super) const SEARCH_NEW: u8 = 250;
 const SEARCH_MAX: usize = 20;
+/// Add a site to the list the ad blocker goes by.
+const BLOCK_NEW: u8 = 249;
 /// The most sites allowed on the list that is never put to sleep.
 pub(super) const AWAKE_MAX: usize = 100;
+/// Width of the button that removes a suggestion of the address box.
+pub(super) const DROP: i32 = 40;
 pub(super) const FOLDER_NAME: u8 = 253;
 pub(super) const MARK_NAME: u8 = 251;
 /// This much of a folder shows in its menu; the rest is on the Bookmarks page.
@@ -146,6 +153,11 @@ const KEY: u8 = 17;
 const SCALE: u8 = 13;
 /// How the vertical tabs open.
 const SIDE: u8 = 18;
+/// Where ads are blocked, and removing one site from that list.
+const BLOCK_AT: u8 = 19;
+const UNBLOCK: u8 = 20;
+/// Take back the permission of a site whose certificate is not valid.
+const UNCERT: u8 = 21;
 
 const SCALES: [u32; 5] = [90, 100, 110, 125, 150];
 const SLEEPS: [u64; 4] = [15, 30, 60, 300];
@@ -170,7 +182,7 @@ enum Look {
     Foot,
 }
 
-/// Icon, shortcut, and Madify's own wording (or none) for an entry of the page's right-click menu.
+/// Icon, shortcut, and Kiosy's own wording (or none) for an entry of the page's right-click menu.
 fn page_look(name: &str) -> (&'static str, &'static str, &'static str) {
     match name {
         "back" => ("\u{E72B}", "", ""),
@@ -244,13 +256,13 @@ pub(super) fn inset(r: &RECT, d: i32) -> RECT {
     RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
 }
 
-pub(super) const TOGGLES: usize = 19;
+pub(super) const TOGGLES: usize = 21;
 
 /// Every switch in the settings, in the order of the numbers used by `toggle_row`.
 pub(super) fn toggles(s: &Settings) -> [bool; TOGGLES] {
     [
         s.adblock, s.bookmark_bar, s.restore, s.live_wall, s.updates, s.side_tabs, s.ram_cache, s.drive_sync, s.bar_home, s.side_slim, s.compact, s.mark_icons,
-        s.no_autoplay, s.ask_dl, !s.no_gpu, s.web_dark, s.plain_icons, !s.no_notes, !s.no_complete,
+        s.no_autoplay, s.ask_dl, !s.no_gpu, s.web_dark, s.plain_icons, !s.no_notes, !s.no_complete, !s.no_line, s.bar_fixed,
     ]
 }
 
@@ -318,7 +330,7 @@ impl App {
 
     /// Width of the toolbar. With vertical tabs, the window buttons and a gap for dragging are on this row too.
     fn bar_w(&self, w: i32) -> i32 {
-        if self.set.side_tabs { w - self.s(138 + 32) } else { w }
+        if self.set.side_tabs { w - self.b(138 + 32) } else { w }
     }
 
     /// Whether this toolbar button was chosen to be visible.
@@ -332,10 +344,10 @@ impl App {
     /// Additional buttons on the right. Narrow windows keep as many as fit beside a usable address box.
     fn extra_tools(&self, w: i32) -> Vec<usize> {
         let mut v: Vec<usize> = [LINK, HISTORY, MARKS, LOADS].into_iter().filter(|i| self.tool(*i)).collect();
-        if w < self.s(760) {
-            let meter = if self.tool(METER) { self.s(108) } else { 0 };
-            let free = w - self.omni_x() - self.s(44 + 10 + 200) - meter - self.dl_pill_w(w) - self.ext_w();
-            let n = (free.max(0) / self.s(37)) as usize;
+        if w < self.b(760) {
+            let meter = if self.tool(METER) { self.b(108) } else { 0 };
+            let free = w - self.omni_x() - self.b(44 + 10 + 200) - meter - self.dl_pill_w(w) - self.ext_w();
+            let n = (free.max(0) / self.b(37)) as usize;
             v.drain(..v.len().saturating_sub(n)); // the last ones are used the most
         }
         v
@@ -343,11 +355,11 @@ impl App {
     /// Left edge of the address box.
     fn omni_x(&self) -> i32 {
         let left = [FORWARD, RELOAD, HOME].into_iter().filter(|i| self.tool(*i)).count() as i32;
-        self.s(55 + 37 * (left + self.set.side_tabs as i32))
+        self.b(55 + 37 * (left + self.set.side_tabs as i32))
     }
     /// Width of the toolbar's right end: menu, additional buttons, and memory meter.
     fn tail_w(&self, w: i32) -> i32 {
-        self.s(44) + self.extra_tools(w).len() as i32 * self.s(37) + if self.tool(METER) { self.s(108) } else { 0 }
+        self.b(44) + self.extra_tools(w).len() as i32 * self.b(37) + if self.tool(METER) { self.b(108) } else { 0 }
     }
     /// Whether the address bar shows the media button.
     fn has_media(&self) -> bool {
@@ -358,13 +370,13 @@ impl App {
     pub(super) fn omni_icons(&self) -> i32 {
         let web = self.tabs[self.active].page == Page::Web;
         let n = (web && self.tool(TRANSLATE)) as i32 + (web && !self.private && self.tool(STAR)) as i32 + (web && self.tabs[self.active].readable) as i32 + self.has_media() as i32;
-        self.s(8 + 30 * n)
+        self.b(8 + 30 * n)
     }
 
     pub(super) fn omni_rect(&self, w: i32) -> RECT {
         let x = self.omni_x();
         let w = self.bar_w(w);
-        rect(x, self.tool_y(), (w - x - self.tail_w(w) - self.s(10) - self.dl_pill_w(w) - self.ext_w()).max(self.s(60)), self.s(34))
+        rect(x, self.tool_y(), (w - x - self.tail_w(w) - self.b(10) - self.dl_pill_w(w) - self.ext_w()).max(self.b(60)), self.b(34))
     }
 
     /// Fire Meter: the color of its flame follows the memory use.
@@ -579,7 +591,7 @@ impl App {
     /// Width of one item on the bookmarks bar, including the gap to the next one.
     fn mark_w(&self, c: &Canvas, e: &Entry) -> i32 {
         let name = match *e {
-            Entry::Folder(i, _) => &self.marks[i].folder,
+            Entry::Folder(i, _) => store::child(&self.marks[i].folder, "").unwrap_or_default(),
             Entry::Mark(_) if self.set.mark_icons => return self.s(32 + 4),
             Entry::Mark(i) => &self.marks[i].title,
             Entry::Up => return 0,
@@ -592,7 +604,7 @@ impl App {
         match e {
             Entry::Mark(i) => {
                 let m = &self.marks[i];
-                self.badge(c, &m.url, &m.title, x, y, d, self.logo(host_of(&m.url)).as_ref());
+                self.badge(c, &m.url, &m.title, x, y, d, self.logo(logo_key(&m.url)).as_ref());
             }
             _ => {
                 let (ga, gb) = self.grad();
@@ -671,11 +683,15 @@ impl App {
         if top > 0 {
             // Parts of the page scrolled under the toolbar must not catch clicks.
             self.hits.iter_mut().for_each(|(r, _)| r.top = r.top.max(top));
+            self.bar_size();
             self.paint_chrome(&buf, r.right);
+            self.bar_size();
         }
         if side > 0 {
             let bar = Surface::new(dc, side, r.bottom - top);
+            self.bar_size();
             self.paint_side(&bar, top);
+            self.bar_size();
             bar.copy_to(if web { dc } else { buf.dc }, side_x(0, side, r.right), top);
         }
         buf.copy_to(dc, 0, 0);
@@ -686,7 +702,7 @@ impl App {
         }
     }
 
-    /// Scroll bar of Madify's own pages, only when there is more than fits.
+    /// Scroll bar of Kiosy's own pages, only when there is more than fits.
     fn paint_bar(&mut self, buf: &Surface) {
         let Some((_, top, size)) = self.bar() else { return };
         let a = self.content;
@@ -817,6 +833,7 @@ impl App {
 
         let t = &self.tabs[self.active];
         let (page, loading, burn) = (t.page, t.loading, t.burn.is_some());
+        let shaky = t.err.is_some_and(|e| e.1 == engine::BAD_CERT) || engine::cert_ignored(&t.url);
         let back = page != Page::Home;
         let fwd = if page == Page::Web { t.fwd } else { !t.url.is_empty() };
         let url = t.url.clone();
@@ -852,6 +869,7 @@ impl App {
         self.hits.push((o, Hit::Omni));
         let (g, fg) = match page {
             Page::Web if burn => ("\u{ECAD}", 0xffa63a),
+            Page::Web if shaky && url.starts_with("https://") => ("\u{E7BA}", 0xe0263c),
             Page::Web if url.starts_with("https://") => ("\u{E72E}", ac),
             Page::Web if url.starts_with("chrome-extension://") => ("\u{E721}", k.dim),
             Page::Web => ("\u{E7BA}", 0xffb03a),
@@ -936,8 +954,8 @@ impl App {
             });
             for (n, e) in all.into_iter().enumerate() {
                 let (name, hit) = match e {
-                    Entry::Folder(i, _) => (&self.marks[i].folder, Hit::Folder(i)),
-                    Entry::Mark(i) => (&self.marks[i].title, Hit::Mark(i)),
+                    Entry::Folder(i, _) => (store::child(&self.marks[i].folder, "").unwrap_or_default(), Hit::Folder(i)),
+                    Entry::Mark(i) => (self.marks[i].title.as_str(), Hit::Mark(i)),
                     Entry::Up => continue,
                 };
                 let bw = self.mark_w(&c, &e) - s(4);
@@ -1031,7 +1049,7 @@ impl App {
             c.round(&rect(r.left + s(10), r.bottom - s(3), full, s(2)), s(1), op(k.field));
             c.round2(&rect(r.left + s(10), r.bottom - s(3), len, s(2)), s(1), 0xffe0_2a55, 0xffff_a63a);
             c.round(&rect(r.left + s(8) + len, r.bottom - s(5), s(6), s(6)), s(3), 0xffff_d070);
-        } else if on {
+        } else if on && !self.set.no_line {
             let (m, half) = ((r.left + r.right) / 2, s(32).min(tw / 4));
             c.round2(&rect(m - half, r.bottom - s(3), half * 2, s(3)), s(2), ga, gb);
         }
@@ -1046,7 +1064,9 @@ impl App {
         self.hits.push((if dy == 0 { RECT { top: 0, ..r } } else { down(r) }, Hit::Tab(id)));
         let mut x = r.left + s(11);
         let mut right = r.right - s(6);
-        if tw >= s(40) {
+        // A narrow active tab shows its close button in place of the icon.
+        let tight = on && !t.pinned && tw < s(64) && tw >= s(26);
+        if tw >= s(40) && !tight {
             let iy = r.top + s(8);
             let ir = rect(x, iy, s(16), s(16));
             if t.loading {
@@ -1073,11 +1093,11 @@ impl App {
             }
             x += s(25);
         }
-        let close = tw >= s(90) || (on && tw >= s(64));
+        let close = !t.pinned && (tw >= s(64) || tight);
         let sleeping = t.page == Page::Web && t.view.as_ref().is_none_or(|v| v.suspended) && !t.creating;
         let audio = (t.audio || t.muted).then_some(t.muted);
         if close {
-            let cr = rect(right - s(21), r.top + s(6), s(21), s(21));
+            let cr = if tight { rect((r.left + r.right - s(21)) / 2, r.top + s(6), s(21), s(21)) } else { rect(right - s(21), r.top + s(6), s(21), s(21)) };
             if on || v > 0.0 {
                 let g = self.glow(Hit::TabClose(id));
                 if g > 0.0 {
@@ -1183,6 +1203,11 @@ impl App {
     /// stutter.
     pub(super) fn prepare_wall(&mut self, dc: HDC, w: i32, h: i32) {
         let key = self.wall_key();
+        self.wall_used = Instant::now();
+        // While the window is being resized, the old bitmap is stretched. The new one is made once it stops.
+        if self.wall.is_some() && self.sized.elapsed().as_millis() < WALL_MS {
+            return;
+        }
         if self.wall.as_ref().is_some_and(|(k, s)| *k == key && s.w == w && s.h == h) {
             return;
         }
@@ -1226,7 +1251,7 @@ impl App {
         match &self.wall {
             _ if plain => c.fill(&self.content, k.page),
             Some((_, sf)) if sf.w == w && sf.h == h => sf.copy_to(buf.dc, 0, top),
-            Some((_, sf)) => sf.stretch_to(buf.dc, 0, top, w, h),
+            Some((_, sf)) => sf.cover_to(buf.dc, 0, top, w, h),
             None => c.fill(&self.content, 0x120a1c),
         }
         let dpi = self.dpi;
@@ -1306,8 +1331,8 @@ impl App {
                 break;
             }
             let (name, hit) = match tiles[i] {
-                Entry::Folder(i, _) => (&self.marks[i].folder, Hit::Folder(i)),
-                Entry::Mark(i) => (&self.marks[i].title, Hit::Mark(i)),
+                Entry::Folder(i, _) => (store::child(&self.marks[i].folder, "").unwrap_or_default(), Hit::Folder(i)),
+                Entry::Mark(i) => (self.marks[i].title.as_str(), Hit::Mark(i)),
                 Entry::Up => continue,
             };
             let v = self.glow(hit);
@@ -1536,6 +1561,23 @@ impl App {
         self.pill(c, b, "", pick, Hit::Set(BUTTON, 19), false);
     }
 
+    /// The sites on a list, each with a button that removes it.
+    fn site_rows(&mut self, c: &Canvas, f: &mut Flow, list: &[String], name: &str, key: u8) {
+        let (k, area, right) = (self.col(), self.content, f.x + f.w);
+        for (i, d) in list.iter().enumerate() {
+            if !self.want(f, &[d, name]) {
+                continue;
+            }
+            let r = self.next(c, f, self.s(52));
+            let r = RECT { left: f.x, right, top: r.top, bottom: r.bottom - self.s(8) };
+            if r.bottom > area.top && r.top < area.bottom {
+                self.card(c, &r, 0.0);
+                c.text(d, &RECT { left: r.left + self.s(18), right: right - self.s(56), ..r }, &self.fonts.ui, k.text, LEFT);
+                self.button(c, rect(right - self.s(46), r.top + self.s(5), self.s(34), self.s(34)), "\u{E74D}", Hit::Set(key, i as u8), true, Some(k.dim));
+            }
+        }
+    }
+
     /// Every setting of one section.
     fn paint_section(&mut self, c: &Canvas, buf: &Surface, f: &mut Flow, sec: usize) {
         let k = self.col();
@@ -1589,6 +1631,10 @@ impl App {
                 self.set_pick(c, f, "Mode warna", "Otomatis mengikuti Windows. AMOLED memakai hitam pekat", &["Otomatis", "Gelap", "Terang", "AMOLED"], self.set.mode.min(3) as usize, MODE);
                 let sel = SCALES.iter().position(|v| *v == self.set.scale).unwrap_or(1);
                 self.set_pick(c, f, "Ukuran tampilan", "Tab, toolbar, dan menu. Halaman web tidak ikut", &["90%", "100%", "110%", "125%", "150%"], sel, SCALE);
+                if self.set.scale != 100 {
+                    self.set_toggle(c, f, "Bar atas tetap ukuran normal", "Tab dan toolbar tidak ikut diperbesar atau diperkecil", 20);
+                }
+                self.set_toggle(c, f, "Garis di bawah tab aktif", "Tanpa garis, tab aktif tetap terlihat dari warnanya", 19);
                 self.set_toggle(c, f, "Tampilan ringkas", "Bar tab dan toolbar lebih pendek, halaman lebih luas", 10);
                 self.set_toggle(c, f, "Gelapkan situs", "Situs tanpa mode gelap ikut gelap selama Kiosy Browser memakai warna gelap", 15);
                 self.set_button(c, f, "Tombol toolbar", "Pilih tombol yang tampil, atau klik kanan di toolbar", "Atur", 11, false);
@@ -1612,18 +1658,7 @@ impl App {
                 let sel = DISCARDS.iter().position(|v| *v == self.set.discard_min).unwrap_or(0);
                 self.set_pick(c, f, "Lepas dari memori", "Paling hemat, tapi isian formulir hilang", &["Tidak", "5 mnt", "15 mnt", "30 mnt"], sel, DISCARD);
                 self.set_button(c, f, "Situs yang tidak ditidurkan", "Tetap jalan di belakang, misalnya musik atau obrolan", "Tambah", 13, false);
-                for (i, d) in self.set.awake.clone().iter().enumerate() {
-                    if !self.want(f, &[d, "Situs yang tidak ditidurkan"]) {
-                        continue;
-                    }
-                    let r = self.next(c, f, s(52));
-                    let r = RECT { left: f.x, right, top: r.top, bottom: r.bottom - s(8) };
-                    if r.bottom > area.top && r.top < area.bottom {
-                        self.card(c, &r, 0.0);
-                        c.text(d, &RECT { left: r.left + s(18), right: right - s(56), ..r }, &self.fonts.ui, k.text, LEFT);
-                        self.button(c, rect(right - s(46), r.top + s(5), s(34), s(34)), "\u{E74D}", Hit::Set(UNWAKE, i as u8), true, Some(k.dim));
-                    }
-                }
+                self.site_rows(c, f, &self.set.awake.clone(), "Situs yang tidak ditidurkan", UNWAKE);
                 self.set_button(c, f, "Padamkan", "Tidurkan semua tab lain sekarang, tanpa menutupnya", "Padamkan", 5, false);
                 self.group(f, "Tab Kilat");
                 let sel = BURNS.iter().position(|v| *v == self.set.burn_min).unwrap_or(1);
@@ -1638,8 +1673,18 @@ impl App {
             PRIVACY => {
                 let n = engine::BLOCK_COUNT.get();
                 self.set_toggle(c, f, "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Kiosy Browser dibuka", &[&n]), 0);
+                if self.set.adblock {
+                    self.set_pick(c, f, "Iklan diblokir di", "Pilih situs yang memakai pemblokir iklan", &["Semua situs", "Kecuali daftar", "Hanya daftar"], self.set.block_at.min(2) as usize, BLOCK_AT);
+                    if self.set.block_at != 0 {
+                        self.site_rows(c, f, &self.set.block_sites.clone(), "Daftar situs", UNBLOCK);
+                    }
+                }
                 self.set_toggle(c, f, "Tahan video otomatis", "Video dan suara menunggu sampai kamu mengeklik halamannya", 12);
                 self.set_toggle(c, f, "Notifikasi Windows", "Pesan dari situs yang kamu izinkan, unduhan selesai, dan versi baru", 17);
+                if !self.set.certs.is_empty() {
+                    self.set_note(c, f, "Situs dengan sertifikat bermasalah", "Kamu mengizinkannya, tetapi orang lain di jaringan bisa mengintip isinya");
+                    self.site_rows(c, f, &self.set.certs.clone(), "Situs dengan sertifikat bermasalah", UNCERT);
+                }
                 self.set_button(c, f, "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
                 self.set_button(c, f, "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Kiosy Browser", "Hapus data", 1, false);
             }
@@ -1723,8 +1768,8 @@ impl App {
                     self.set_toggle(c, f, "Sinkron antarperangkat (opsional)", "Menyalin bookmark, riwayat, dan pengaturan ke Google Drive milikmu", 7);
                 }
                 self.group(f, "Data");
-                f.also = "Chrome Edge Firefox";
-                self.set_button(c, f, "Impor bookmark dan riwayat", "Dari browser lain di komputer ini, atau dari berkas HTML", "Impor", 9, false);
+                f.also = "Chrome Edge Firefox Brave Opera";
+                self.set_button(c, f, "Impor dari browser lain", "Bookmark dan riwayat ikut pindah, juga cookie yang tidak dikunci browser itu. Bisa juga dari berkas HTML", "Impor", 9, false);
                 if !self.private {
                     self.set_button(c, f, "Impor kata sandi", "Berkas CSV hasil ekspor dari browser atau pengelola kata sandi lain", "Impor", 15, false);
                 }
@@ -1747,6 +1792,7 @@ impl App {
                     self.set_toggle(c, f, "Beri tahu versi baru", "Kiosy Browser menanyakan rilis terbaru ke GitHub", 4);
                 }
                 self.set_button(c, f, "Situs web Kiosy Browser", "browser.kiosy.my.id", "Buka", 21, false);
+
                 self.set_button(c, f, "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
             }
         }
@@ -1810,7 +1856,7 @@ impl App {
         self.flat.set(false);
         self.last_row.set((i32::MIN, 0));
 
-        // title, with the Madify volcano at the far end
+        // title, with the Kiosy volcano at the far end
         let hill = if w >= s(480) { s(200) } else { 0 };
         c.text(&title, &rect(x, y0, w - hill, s(40)), &self.fonts.head, k.text, LEFT);
         c.text(&sub, &rect(x, y0 + s(40), w - hill, s(24)), &self.fonts.ui, k.dim, LEFT);
@@ -1859,7 +1905,7 @@ impl App {
         self.paint_seek_box(&c, self.find_rect(), "Cari pengaturan");
     }
 
-    /// Gradient title ribbon, 88 high, with the Madify volcano. `taken` = width used by buttons at the right end.
+    /// Gradient title ribbon, 88 high, with the Kiosy volcano. `taken` = width used by buttons at the right end.
     pub(super) fn hero(&self, c: &Canvas, r: RECT, title: &str, sub: &str, taken: i32) {
         let s = |v: i32| self.s(v);
         let (a, b) = self.grad();
@@ -1980,7 +2026,7 @@ impl App {
     fn pick_dns(&mut self, i: usize) {
         let own = DNS.len() - 1;
         if i >= own && (self.set.dns_own.is_empty() || self.set.dns == own) {
-            // The address is typed into the address box, the only permanent input box in Madify.
+            // The address is typed into the address box, the only permanent input box in Kiosy.
             self.set_edit("dns:https://");
             self.typed = true;
             unsafe {
@@ -2071,10 +2117,12 @@ impl App {
         c.text(&host, &rect(x + s(16), y + s(166), w - s(32), s(24)), &self.fonts.semi, self.ac(), CENTER);
         c.text(tr(sub), &rect(x + s(16), y + s(192), w - s(32), s(24)), &self.fonts.ui, k.dim, CENTER);
         let bw = c.text_width(tr("Coba lagi"), &self.fonts.semi) + s(70);
-        let dw = c.text_width(tr("Pilih DNS"), &self.fonts.semi) + s(70);
+        let risky = sub == engine::BAD_CERT;
+        let dw = c.text_width(tr(if risky { "Tetap buka" } else { "Pilih DNS" }), &self.fonts.semi) + s(70);
         let l = a.right / 2 - (bw + dw + s(10)) / 2;
         self.pill(c, rect(l, y + s(242), bw, s(42)), "\u{E72C}", "Coba lagi", Hit::Reload, true);
-        self.pill(c, rect(l + bw + s(10), y + s(242), dw, s(42)), "\u{E774}", "Pilih DNS", Hit::PickDns, false);
+        let (glyph, name, hit) = if risky { ("\u{E7BA}", "Tetap buka", Hit::TrustCert) } else { ("\u{E774}", "Pilih DNS", Hit::PickDns) };
+        self.pill(c, rect(l + bw + s(10), y + s(242), dw, s(42)), glyph, name, hit, false);
     }
 
     pub(super) fn mode_row(&mut self, c: &Canvas, r: RECT) {
@@ -2149,6 +2197,23 @@ impl App {
                 self.set.awake.remove(i);
             }
             UNWAKE => {}
+            BLOCK_AT => {
+                self.set.block_at = v.min(2);
+                self.switch_blocker();
+            }
+            UNBLOCK if i < self.set.block_sites.len() => {
+                self.set.block_sites.remove(i);
+                self.switch_blocker();
+            }
+            UNBLOCK => {}
+            UNCERT if i < self.set.certs.len() => {
+                self.set.certs.remove(i);
+                engine::set_certs(&self.set.certs);
+                if let Some(v) = self.tabs.iter().find_map(|t| t.view.as_ref()) {
+                    v.forget_certs();
+                }
+            }
+            UNCERT => {}
             DNSKEY => self.pick_dns(i),
             MODE => {
                 self.set.mode = v;
@@ -2225,6 +2290,11 @@ impl App {
                 16 => self.set.plain_icons = !self.set.plain_icons,
                 17 => self.set.no_notes = !self.set.no_notes,
                 18 => self.set.no_complete = !self.set.no_complete,
+                19 => self.set.no_line = !self.set.no_line,
+                20 => {
+                    self.set.bar_fixed = !self.set.bar_fixed;
+                    self.rescale();
+                }
                 _ => self.set.updates = !self.set.updates,
             },
             _ => match i {
@@ -2236,6 +2306,7 @@ impl App {
                 }
                 4 => self.command(Cmd::Burn),
                 21 => self.open_new("https://browser.kiosy.my.id/"),
+
                 6 => self.intro_start(),
                 7 => self.restart_engine(),
                 8 => {
@@ -2248,6 +2319,7 @@ impl App {
                 11 => self.modals.push(Modal::ToolMenu),
                 12 => self.modals.push(Modal::HomeMenu),
                 13 => self.open_name(AWAKE_NEW, ""),
+                20 => self.open_name(BLOCK_NEW, ""),
                 16 => {
                     self.search_for = None;
                     self.open_name(SEARCH_NEW, "");
@@ -2356,7 +2428,7 @@ impl App {
             } else {
                 match marks.get(i) {
                     Some(e) => self.mark_badge(&c, *e, l, cy - s(13), s(26)),
-                    None => self.badge(&c, &sub, &title, l, cy - s(13), s(26), self.logo(host_of(&sub)).as_ref()),
+                    None => self.badge(&c, &sub, &title, l, cy - s(13), s(26), self.logo(logo_key(&sub)).as_ref()),
                 }
                 l += s(42);
                 if del {
@@ -2403,9 +2475,10 @@ impl App {
             if i as i32 == self.sugg_sel {
                 c.round(&rect(self.s(4), y + self.s(2), r.right - self.s(8), h - self.s(4)), self.s(8), op(k.hover));
             }
-            self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.logo(host_of(&b.url)).as_ref());
+            self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.logo(logo_key(&b.url)).as_ref());
             let x = self.s(38);
-            let w = r.right - x - self.s(10);
+            let w = r.right - x - self.s(DROP + 4);
+            c.text("\u{E8BB}", &rect(r.right - self.s(DROP), y, self.s(DROP - 6), h), &self.fonts.icon, k.dim, CENTER);
             c.text(&b.title, &rect(x, y + self.s(3), w, self.s(18)), &self.fonts.ui, k.text, LEFT);
             c.text(&b.url, &rect(x, y + self.s(20), w, self.s(16)), &self.fonts.small, k.dim, LEFT);
         }
@@ -2490,9 +2563,10 @@ impl App {
                     self.open_menu(v, 280, 2, Some(Hit::Meter));
                 }
                 Modal::PageMenu(id, m) => {
-                    let v = self.page_menu(id, m.ask, m.items, m.at, &m.link, &m.text);
+                    let at = m.at;
+                    let v = self.page_menu(id, m);
                     self.pop_closed = None;
-                    self.menu_at = Some(m.at);
+                    self.menu_at = Some(at);
                     self.open_menu(v, 310, 9, None);
                 }
                 Modal::TabMenu(id, muted) => {
@@ -2511,6 +2585,10 @@ impl App {
                     let site = self.index(id).map(|i| &self.tabs[i]).filter(|t| t.page == Page::Web && t.burn.is_none() && !self.private);
                     if let Some(u) = site.map(|t| t.url.clone()).filter(|u| store::site_of(u).is_some()) {
                         v.push(Item { on: store::on_site(&self.set.awake, &u), ..item("\u{E706}", "Jangan tidurkan situs ini", "", Some(Ev::Awake(u))) });
+                    }
+                    let page = self.index(id).map(|i| &self.tabs[i]).filter(|t| t.page == Page::Web && t.burn.is_none() && !self.private && self.set.adblock);
+                    if let Some(u) = page.map(|t| t.url.clone()).filter(|u| store::site_of(u).is_some()) {
+                        v.push(Item { on: crate::blocker::on_page(&u), ..item("\u{E72E}", "Blokir iklan di situs ini", "", Some(Ev::BlockSite(u))) });
                     }
                     let site = self.index(id).and_then(|i| crate::note::origin(&self.tabs[i].url)).map(String::from);
                     if let Some(o) = site.filter(|o| self.set.notes.contains(o)) {
@@ -2538,6 +2616,22 @@ impl App {
                     }
                     self.open_menu(v, 300, 3, None);
                 }
+                Modal::GroupHead(g) => {
+                    let Some((shut, color)) = self.groups.get(g as usize - 1).map(|i| (i.collapsed, i.color)) else { continue };
+                    let mut v = vec![
+                        item("\u{E710}", "Tab baru di grup ini", "", Some(Ev::TabIn(g))),
+                        item("\u{E8AC}", "Ganti nama grup", "", Some(Ev::RenameGroup(g))),
+                        item(if shut { "\u{E710}" } else { "\u{E738}" }, if shut { "Buka grup" } else { "Lipat grup" }, "", Some(Ev::Collapse(g))),
+                        sep(),
+                    ];
+                    for (n, name) in GROUP_NAMES.iter().enumerate() {
+                        let c = n as u8 + 1;
+                        v.push(Item { on: color == c, ..item("\u{EA3B}", name, "", Some(Ev::Recolor(g, c))) });
+                    }
+                    v.push(sep());
+                    v.push(item("\u{E711}", "Bubarkan grup", "", Some(Ev::Ungroup(g))));
+                    self.open_menu(v, 240, 3, None);
+                }
                 Modal::GroupMenu(id) => {
                     let cur = self.index(id).map_or(0, |i| self.tabs[i].group);
                     let mut v = vec![item("\u{E710}", "Grup baru", "", Some(Ev::NewGroup(id)))];
@@ -2549,9 +2643,10 @@ impl App {
                         let collapsed = self.groups.get(cur as usize - 1).is_some_and(|g| g.collapsed);
                         let color = self.groups.get(cur as usize - 1).map_or(0, |g| g.color);
                         v.push(sep());
+                        v.push(item("\u{E710}", "Tab baru di grup ini", "", Some(Ev::TabIn(cur))));
                         v.push(item("\u{E8AC}", "Ganti nama grup", "", Some(Ev::RenameGroup(cur))));
                         v.push(item(if collapsed { "\u{E710}" } else { "\u{E738}" }, if collapsed { "Buka grup" } else { "Lipat grup" }, "", Some(Ev::Collapse(cur))));
-                        for (n, name) in ["Merah", "Oranye", "Kuning", "Hijau", "Biru", "Ungu"].iter().enumerate() {
+                        for (n, name) in GROUP_NAMES.iter().enumerate() {
                             let c = n as u8 + 1;
                             v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: tr(name).to_string(), key: String::new(), on: color == c, ev: Some(Ev::Recolor(cur, c)) });
                         }
@@ -2559,6 +2654,22 @@ impl App {
                         v.push(item("\u{E711}", "Keluarkan dari grup", "", Some(Ev::Group(id, 0))));
                     }
                     self.open_menu(v, 240, 3, None);
+                }
+                Modal::StarMenu(i) => {
+                    if self.marks.get(i).is_none() {
+                        continue;
+                    }
+                    let v = vec![
+                        item("\u{E8AC}", "Ganti nama", "", Some(Ev::MarkRename(i))),
+                        item("\u{E8DE}", "Pindahkan ke folder", "", Some(Ev::MoveMenu(i))),
+                        sep(),
+                        item("\u{E74D}", "Hapus bookmark", "", Some(Ev::DelBookmark(i))),
+                    ];
+                    self.open_menu(v, 230, 4, Some(Hit::Star));
+                }
+                Modal::AskMark(i) => {
+                    let Some(m) = self.marks.get(i) else { continue };
+                    self.open_ask(trf("{} tersimpan sebagai bookmark. Hapus bookmark ini?", &[&m.title]), "Hapus", Some(Ev::DelBookmark(i)), true)
                 }
                 Modal::MarkMenu(i) => {
                     let Some(b) = self.marks.get(i) else { continue };
@@ -2573,11 +2684,9 @@ impl App {
                 }
                 Modal::MoveMenu(i) => {
                     let Some(here) = self.marks.get(i).map(|m| m.folder.clone()) else { continue };
-                    let mut names: Vec<&String> = self.marks.iter().map(|m| &m.folder).filter(|f| !f.is_empty()).collect();
-                    names.sort();
-                    names.dedup();
+                    let names = store::all_dirs(&self.marks);
                     let row = |glyph, text: String, on, ev| Item { look: Look::Row, glyph, text, key: String::new(), on, ev: Some(ev) };
-                    let mut v: Vec<Item> = names.into_iter().take(FOLDER_SHOW).map(|f| row("\u{E8B7}", f.clone(), *f == here, Ev::MoveMark(i, f.clone()))).collect();
+                    let mut v: Vec<Item> = names.into_iter().take(FOLDER_SHOW).map(|f| row("\u{E8B7}", f.clone(), f == here, Ev::MoveMark(i, f))).collect();
                     if !v.is_empty() {
                         v.push(sep());
                     }
@@ -2588,10 +2697,20 @@ impl App {
                     self.open_menu(v, 250, 9, None);
                 }
                 Modal::FolderList(i) => {
-                    let Some(f) = self.marks.get(i).map(|m| m.folder.clone()) else { continue };
-                    let all: Vec<&Bookmark> = self.marks.iter().filter(|m| m.folder == f).collect();
+                    let f = self.dir_at(i, "");
+                    if f.is_empty() {
+                        continue;
+                    }
+                    let all: Vec<Entry> = entries(&self.marks, &f).into_iter().filter(|e| *e != Entry::Up).collect();
                     let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: String::new(), on: false, ev: Some(ev) };
-                    let mut v: Vec<Item> = all.iter().take(FOLDER_SHOW).map(|m| row("", m.title.clone(), Ev::OpenMark(m.url.clone()))).collect();
+                    let mut v: Vec<Item> = all.iter().take(FOLDER_SHOW).map(|e| match *e {
+                        Entry::Folder(i, _) => {
+                            let d = self.dir_at(i, &f);
+                            row("\u{E8B7}", store::split_dir(&d).1.into(), Ev::MarkDir(d))
+                        }
+                        Entry::Mark(i) => row("", self.marks[i].title.clone(), Ev::OpenMark(self.marks[i].url.clone())),
+                        Entry::Up => sep(),
+                    }).collect();
                     v.push(sep());
                     v.push(row("\u{E8B7}", trf("Lihat semua ({})", &[&all.len()]), Ev::MarkDir(f.clone())));
                     self.open_menu(v, 290, 10, Some(Hit::Folder(i)));
@@ -2602,18 +2721,17 @@ impl App {
                     let row = |glyph, text: String, ev| Item { look: Look::Row, glyph, text, key: String::new(), on: false, ev: Some(ev) };
                     let mut v: Vec<Item> = entries(&self.marks, "").into_iter().skip(n).take(room).filter_map(|e| match e {
                         Entry::Mark(i) => Some(row("", self.marks[i].title.clone(), Ev::OpenMark(self.marks[i].url.clone()))),
-                        Entry::Folder(i, _) => Some(row("\u{E8B7}", self.marks[i].folder.clone(), Ev::MarkDir(self.marks[i].folder.clone()))),
+                        Entry::Folder(i, _) => Some(row("\u{E8B7}", self.dir_at(i, ""), Ev::MarkDir(self.dir_at(i, "")))),
                         Entry::Up => None,
                     }).collect();
                     v.push(sep());
                     v.push(cmd("\u{E734}", "Semua bookmark", "Ctrl+Shift+O", Cmd::Bookmarks));
                     self.open_menu(v, 260, 12, Some(Hit::MoreMarks(n)));
                 }
-                Modal::FolderMenu(i) => {
-                    let Some(f) = self.marks.get(i).map(|m| m.folder.clone()) else { continue };
+                Modal::FolderMenu(f) => {
                     let v = vec![
                         item("\u{E8A7}", "Buka semua di tab baru", "", Some(Ev::FolderOpen(f.clone()))),
-                        item("\u{E8AC}", "Ganti nama folder", "", Some(Ev::FolderRename(i))),
+                        item("\u{E8AC}", "Ganti nama folder", "", Some(Ev::FolderRename(f.clone()))),
                         item("\u{E711}", "Keluarkan semua isinya", "", Some(Ev::FolderFree(f.clone()))),
                         sep(),
                         item("\u{E74D}", "Hapus folder dan isinya", "", Some(Ev::FolderAsk(f))),
@@ -2624,9 +2742,13 @@ impl App {
                     let host = o.split("://").nth(1).unwrap_or(&o).to_string();
                     self.open_ask(trf("Izinkan {} mengirim notifikasi Windows? Tabnya tidak akan ditidurkan supaya pesan tetap masuk.", &[&host]), "Izinkan", Some(Ev::NoteAllow(ask, o)), true)
                 }
+                Modal::AskCert(url) => {
+                    let host = host_of(&url).to_string();
+                    self.open_ask(trf("Sertifikat {} tidak bisa dipercaya. Orang lain di jaringan bisa membaca atau mengubah isi halaman, termasuk kata sandi. Lanjutkan hanya kalau situs ini milikmu atau kamu kenal.", &[&host]), "Tetap buka", Some(Ev::CertAllow(url)), true)
+                }
                 Modal::NotesOff => self.open_ask("Notifikasi sedang dimatikan di Windows, jadi pesan dari situs belum akan muncul. Buka pengaturan Windows untuk menyalakannya?".into(), "Buka", Some(Ev::WinNotes), true),
                 Modal::AskFolder(f) => {
-                    let n = self.marks.iter().filter(|m| m.folder == f).count();
+                    let n = self.marks.iter().filter(|m| store::inside(&m.folder, &f)).count();
                     self.open_ask(trf("Hapus folder {} beserta {} bookmark di dalamnya? Tindakan ini tidak bisa dibatalkan.", &[&f, &n]), "Hapus", Some(Ev::FolderDel(f)), true)
                 }
                 Modal::WallMenu => {
@@ -2797,9 +2919,6 @@ impl App {
                     self.open_ask(trf("Hapus {}? Pengaturan ekstensi ini ikut terhapus.", &[&name]), "Hapus", Some(Ev::Ext(ExtEv::Remove(id))), true)
                 }
                 Modal::Msg(t) => self.open_ask(t, "Oke", None, false),
-                Modal::ConfirmClose(id) => {
-                    self.open_ask("Tab ini masih mengunduh berkas. Tutup dan batalkan unduhannya?".into(), "Tutup tab", Some(Ev::ForceClose(id)), true)
-                }
                 Modal::ConfirmQuit => {
                     self.open_ask("Masih ada unduhan yang berjalan. Keluar dan batalkan unduhannya?".into(), "Keluar", Some(Ev::ForceQuit), true)
                 }
@@ -2817,10 +2936,18 @@ impl App {
         }
     }
 
-    /// The page's right-click menu: the engine's entries with Madify's icons, plus Madify's own.
-    fn page_menu(&self, id: u64, ask: Rc<engine::PageAsk>, items: Vec<engine::PageItem>, at: POINT, link: &str, text: &str) -> Vec<Item> {
+    /// The page's right-click menu: the engine's entries with Kiosy's icons, plus Kiosy's own.
+    fn page_menu(&self, id: u64, m: engine::PageMenu) -> Vec<Item> {
+        let engine::PageMenu { ask, items, at, link, text, image, word } = m;
+        let (link, text) = (link.as_str(), text.as_str());
         let row = |glyph, text: String, key: &str, ev| Item { look: Look::Row, glyph, text, key: key.into(), on: false, ev };
         let mut v = Vec::new();
+        if let (true, Some(w)) = (id != 0, crate::spell::word(&word)) {
+            v.extend(crate::spell::suggest(w, 5).into_iter().map(|s| row("", s.clone(), "", Some(Ev::Spell(id, s)))));
+            if !v.is_empty() {
+                v.push(row("", String::new(), "", None));
+            }
+        }
         if id != 0 && !text.is_empty() {
             let mut short: String = text.chars().take(24).collect();
             if text.chars().count() > 24 {
@@ -2842,8 +2969,11 @@ impl App {
             v.push(row("\u{E8A7}", tr("Buka di tab baru").into(), "", Some(Ev::OpenTab(id, link.into()))));
             v.push(row("\u{E7C4}", tr("Buka tautan di tab latar belakang").into(), "", Some(Ev::OpenBack(id, link.into()))));
         }
+        if id != 0 && image.starts_with("http") {
+            v.push(row("\u{E8B9}", tr("Buka gambar di tab baru").into(), "", Some(Ev::OpenTab(id, image))));
+        }
         for i in items {
-            // A new window is a tab in Madify, and that entry is already there.
+            // A new window is a tab in Kiosy, and that entry is already there.
             if i.name == "openLinkInNewWindow" && link.starts_with("http") {
                 continue;
             }
@@ -2865,7 +2995,7 @@ impl App {
             let mut it = if i.more.is_empty() {
                 Item { on: i.on, ..row(glyph, text, &key, Some(Ev::PagePick(ask.clone(), i.id))) }
             } else {
-                let m = engine::PageMenu { ask: ask.clone(), items: i.more, at, link: String::new(), text: String::new() };
+                let m = engine::PageMenu { ask: ask.clone(), items: i.more, at, link: String::new(), text: String::new(), image: String::new(), word: String::new() };
                 row(glyph, text, if lang::rtl() { "‹" } else { "›" }, Some(Ev::PageMore(m)))
             };
             if !i.live {
@@ -3025,7 +3155,7 @@ impl App {
         }
     }
 
-    /// Start Madify for another profile (a separate window). The new instance creates its own folder.
+    /// Start Kiosy for another profile (a separate window). The new instance creates its own folder.
     pub(super) fn switch_profile(&self, name: &str) {
         if name == self.current_profile() {
             return;
@@ -3322,11 +3452,11 @@ impl App {
         };
         if let Some(ev) = tool {
             self.handle(ev);
-            let (set, home) = (self.set.tools, self.set.home);
+            let (set, home) = (std::array::from_fn::<bool, { TOOLS.len() }, _>(|i| self.tool(i)), self.set.home);
             if let Some(Kind::Menu(v)) = self.pop.as_mut().map(|p| &mut p.kind) {
                 for i in v {
                     match i.ev {
-                        Some(Ev::Tool(t @ 0..TOOL_RESET)) => i.on = set & 1 << t != 0,
+                        Some(Ev::Tool(t @ 0..TOOL_RESET)) => i.on = set.get(t as usize).copied().unwrap_or(false),
                         Some(Ev::HomePart(t @ 0..TOOL_RESET)) => i.on = home & 1 << t != 0,
                         _ => {}
                     }
@@ -3343,8 +3473,8 @@ impl App {
                     let u = store::resolve(addr.trim(), self.set.search_base());
                     let title = if name.trim().is_empty() { host_of(&u).to_string() } else { name.trim().to_string() };
                     if !self.marks.iter().any(|m| m.url == u) {
-                        if let Some(bytes) = self.fav_bytes.get(host_of(&u)) {
-                            let _ = std::fs::write(store::icon_file(&self.dir, host_of(&u)), bytes);
+                        if let Some(bytes) = self.fav_bytes.get(logo_key(&u)) {
+                            let _ = std::fs::write(store::icon_file(&self.dir, logo_key(&u)), bytes);
                         }
                         let folder = if self.tabs[self.active].page == Page::Bookmarks { self.open_dir().to_string() } else { String::new() };
                         self.marks.push(Bookmark { url: u, title, folder });
@@ -3372,6 +3502,16 @@ impl App {
                     }
                     self.keep_awake(&name);
                     self.save_settings();
+                } else if g == BLOCK_NEW {
+                    match store::site_of(&name) {
+                        Some(d) if !self.set.block_sites.contains(&d) && self.set.block_sites.len() < AWAKE_MAX => {
+                            self.set.block_sites.push(d);
+                            self.save_settings();
+                            self.switch_blocker();
+                        }
+                        None if !name.trim().is_empty() => self.modals.push(Modal::Msg("Alamat situsnya belum lengkap. Contoh: spotify.com".into())),
+                        _ => {}
+                    }
                 } else if g == SEARCH_NEW {
                     self.keep_search(&name);
                 } else if g == MARK_NAME {
@@ -3382,17 +3522,22 @@ impl App {
                     }
                 } else if g == FOLDER_NEW || g == FOLDER_NAME {
                     let name: String = name.trim().chars().take(60).collect();
-                    let old = self.marks.get(self.mark_for).map(|m| m.folder.clone());
-                    if let (Some(old), false) = (old, name.is_empty()) {
-                        if g == FOLDER_NEW {
-                            self.marks[self.mark_for].folder = name;
-                        } else {
-                            self.marks.iter_mut().filter(|m| m.folder == old).for_each(|m| m.folder = name.clone());
-                            if self.mark_dir == old {
-                                self.mark_dir = name;
-                            }
+                    if name.is_empty() {
+                    } else if g == FOLDER_NEW {
+                        if let Some(m) = self.marks.get_mut(self.mark_for) {
+                            m.folder = name;
+                            self.save_marks();
                         }
-                        self.save_marks();
+                    } else {
+                        let old = std::mem::take(&mut self.dir_for);
+                        let new = store::join_dir(store::split_dir(&old).0, &name);
+                        if !old.is_empty() {
+                            if store::inside(&self.mark_dir, &old) {
+                                self.mark_dir = format!("{new}{}", &self.mark_dir[old.len()..]);
+                            }
+                            store::rename_dir(&mut self.marks, &old, &new);
+                            self.save_marks();
+                        }
                     }
                 } else if !name.trim().is_empty() {
                     if let Some(info) = self.groups.get_mut(g as usize - 1) {
@@ -3606,7 +3751,7 @@ impl App {
                     let g = rect(r.left + s(7), r.top + s(5), s(28), s(28));
                     let fg = if on || it.on { self.ac() } else { k.dim };
                     match &it.ev {
-                        Some(Ev::OpenMark(u)) => self.badge(&c, u, &it.text, g.left + s(5), g.top + s(5), s(18), self.logo(host_of(u)).as_ref()),
+                        Some(Ev::OpenMark(u)) => self.badge(&c, u, &it.text, g.left + s(5), g.top + s(5), s(18), self.logo(logo_key(u)).as_ref()),
                         _ => c.text(it.glyph, &g, &self.fonts.icon, fg, CENTER),
                     }
                     let kw = if it.key.is_empty() { s(12) } else { c.text_width(&it.key, &self.fonts.small) + s(18) };
@@ -3621,6 +3766,7 @@ impl App {
                 let (head, label, ok) = match *group {
                     PROFILE_NEW => (tr("Profil baru"), tr("Nama profil"), tr("Buat")),
                     AWAKE_NEW => (tr("Situs yang tidak ditidurkan"), tr("Alamat situs, misalnya spotify.com"), tr("Tambah")),
+                    BLOCK_NEW => (tr("Daftar situs"), tr("Alamat situs, misalnya spotify.com"), tr("Tambah")),
                     SEARCH_NEW => (tr("Mesin pencari sendiri"), tr("Alamat pencarian, dengan %s di tempat kata kunci"), tr("Simpan")),
                     MARK_NAME => (tr("Ganti nama bookmark"), tr("Nama"), tr("Simpan")),
                     FOLDER_NEW => (tr("Folder baru"), tr("Nama folder"), tr("Buat")),

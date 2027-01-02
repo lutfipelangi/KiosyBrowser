@@ -124,11 +124,13 @@ impl Surface {
         }
         s
     }
-    /// Show it stretched to another size (used briefly while the window is being resized).
-    pub fn stretch_to(&self, dc: HDC, x: i32, y: i32, w: i32, h: i32) {
+    /// Fill another size without changing the proportions; what does not fit is cut off on both sides.
+    pub fn cover_to(&self, dc: HDC, x: i32, y: i32, w: i32, h: i32) {
+        let (sw, sh) = cover_part(self.w, self.h, w, h);
         unsafe {
-            SetStretchBltMode(dc, HALFTONE);
-            let _ = StretchBlt(dc, x, y, w, h, Some(self.dc), 0, 0, self.w, self.h, SRCCOPY);
+            // The eighth-size preview needs smoothing; a full bitmap must keep up with the mouse instead.
+            SetStretchBltMode(dc, if self.w * 2 < w { HALFTONE } else { COLORONCOLOR });
+            let _ = StretchBlt(dc, x, y, w, h, Some(self.dc), (self.w - sw) / 2, (self.h - sh) / 2, sw, sh, SRCCOPY);
         }
     }
     /// Place it on the canvas `to` at layout position `x`, which counts from the right when the layout is mirrored.
@@ -140,6 +142,12 @@ impl Surface {
             let _ = BitBlt(dc, x, y, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
         }
     }
+}
+
+/// The largest part of `w`×`h` with the proportions of `tw`×`th`.
+fn cover_part(w: i32, h: i32, tw: i32, th: i32) -> (i32, i32) {
+    let (a, b) = (w as i64 * th as i64, h as i64 * tw as i64);
+    if a > b { ((b / th.max(1) as i64) as i32, h) } else { (w, (a / tw.max(1) as i64) as i32) }
 }
 
 impl Drop for Surface {
@@ -237,6 +245,12 @@ fn reading(s: &str) -> DRAW_TEXT_FORMAT {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn potongan_wallpaper() {
+        let f = super::cover_part;
+        assert_eq!((f(1920, 1080, 1280, 720), f(1920, 1080, 1080, 1080), f(1000, 1000, 2000, 1000)), ((1920, 1080), (1080, 1080), (1000, 500)));
+    }
+
     #[test]
     fn arah_teks() {
         let f = super::starts_right;

@@ -1,4 +1,4 @@
-// Google sign-in helper for Madify. It adds the client secret to the two token requests Madify needs, so the
+// Google sign-in helper for Kiosy. It adds the client secret to the two token requests Kiosy needs, so the
 // secret never ships inside the app. Nothing is stored or logged here.
 const GOOGLE = "https://oauth2.googleapis.com/token";
 const MAX_BODY = 8192;
@@ -9,7 +9,7 @@ const reply = (status, body) =>
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
   });
 
-/** Pick only the fields Madify may send. Returns null when the request is not one of the two allowed kinds. */
+/** Pick only the fields Kiosy may send. Returns null when the request is not one of the two allowed kinds. */
 export function allowed(form) {
   const get = (k) => form.get(k) || "";
   if (get("grant_type") === "authorization_code") {

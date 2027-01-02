@@ -3,7 +3,7 @@ use crate::store::{entries, Bookmark, Entry, Visit, HISTORY_MAX};
 use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+use windows::Win32::System::Registry::{RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -52,6 +52,23 @@ fn register(exe: &Path) -> windows::core::Result<()> {
     }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     Ok(())
+}
+
+/// Keep Windows informed about the installed Kiosy, so that it is listed among the browsers without a visit to the
+/// settings first. Portable, Store, and test copies stay out of the registry.
+pub fn keep_registered() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let beside = |n: &str| exe.with_file_name(n).exists();
+    if std::env::var_os("KIOSY_DATA").is_some() || crate::store::package().is_some() || beside("data") || !beside("Uninstall.exe") {
+        return;
+    }
+    let key = HSTRING::from(format!("Software\\Classes\\{PROG}\\shell\\open\\command"));
+    let (mut b, mut n) = ([0u16; 1024], 2048u32);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, w!(""), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
+    let now = String::from_utf16_lossy(&b[..(n as usize / 2).min(b.len())]);
+    if r.is_err() || now.trim_end_matches('\0') != format!("\"{}\" \"%1\"", exe.display()) {
+        let _ = register(&exe);
+    }
 }
 
 /// Windows only lets the user choose, so its settings page is opened.
@@ -331,7 +348,7 @@ fn read_html(raw: &[u8]) -> Option<Vec<Bookmark>> {
     Some(out)
 }
 
-/// Nested folders become one name, because Kiosy Browser's folders have only one level.
+/// The path to a folder, the way `Bookmark::folder` holds it.
 fn join(path: &[String]) -> String {
     path.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" / ")
 }
@@ -344,15 +361,20 @@ pub fn to_html(marks: &[Bookmark]) -> String {
          <TITLE>Bookmarks</TITLE>\r\n<H1>Bookmarks</H1>\r\n<DL><p>\r\n",
     );
     let line = |i: usize| format!("    <DT><A HREF=\"{}\">{}</A>\r\n", esc(&marks[i].url), esc(&marks[i].title));
-    for e in entries(marks, "") {
+    // What is still to be written, last one first: an entry together with its folder, or the end of a folder.
+    let list = |dir: &str| entries(marks, dir).into_iter().rev().map(|e| (e, dir.to_string())).collect::<Vec<_>>();
+    let mut todo = list("");
+    while let Some((e, dir)) = todo.pop() {
         match e {
             Entry::Mark(i) => out.push_str(&line(i)),
             Entry::Folder(i, _) => {
-                out.push_str(&format!("    <DT><H3>{}</H3>\r\n    <DL><p>\r\n", esc(&marks[i].folder)));
-                (i..marks.len()).filter(|k| marks[*k].folder == marks[i].folder).for_each(|k| out.push_str(&line(k)));
-                out.push_str("    </DL><p>\r\n");
+                let f = crate::store::child(&marks[i].folder, &dir).unwrap_or_default();
+                out.push_str(&format!("    <DT><H3>{}</H3>\r\n    <DL><p>\r\n", esc(crate::store::split_dir(f).1)));
+                todo.push((Entry::Up, String::new()));
+                todo.extend(list(f).into_iter().filter(|e| e.0 != Entry::Up));
             }
-            Entry::Up => {}
+            // Only the ends pushed above get here with the top level.
+            Entry::Up => out.push_str("    </DL><p>\r\n"),
         }
     }
     out + "</DL><p>\r\n"

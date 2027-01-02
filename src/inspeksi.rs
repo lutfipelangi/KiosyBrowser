@@ -1,5 +1,5 @@
 //! The DevTools window (F12, "Inspect") is opened by the web engine itself. Its window and initial settings are
-//! matched with Madify here: title bar and panel colors, icon, size, and no Edge promotion page. Its language cannot be
+//! matched with Kiosy here: title bar and panel colors, icon, size, and no Edge promotion page. Its language cannot be
 //! changed: WebView2 only ships the English DevTools text.
 
 use crate::gfx::cr;
@@ -34,7 +34,7 @@ pub fn panels(dark: bool, c: [u32; 8]) {
     let css = format!("{when}{{{vars}--neutral-layer-l1:var(--m-{tree})!important;{PANELS}}}");
     let js = format!(
         "(()=>{{const c={};InspectorFrontendHost.getPreferences(p=>{{const t=(p.uiTheme||'').replace(/\"/g,'');\
-         let s=document.getElementById('madify');if(!s){{s=document.createElement('style');s.id='madify';document.head.append(s)}}\
+         let s=document.getElementById('kiosy');if(!s){{s=document.createElement('style');s.id='kiosy';document.head.append(s)}}\
          s.textContent=['','dark','default','systemPreferred'].includes(t)?c:''}})}})()",
         serde_json::Value::from(css)
     );
@@ -145,7 +145,7 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, _: u32, hwnd: HWND, object: i3
     }
 }
 
-/// Initial DevTools settings. The panel theme is only written when Madify's theme changes, so a choice made inside
+/// Initial DevTools settings. The panel theme is only written when Kiosy's theme changes, so a choice made inside
 /// DevTools is not overwritten. Called before the web engine starts.
 pub fn prepare(root: &Path) {
     let file = root.join("Default").join("Preferences");
@@ -173,7 +173,7 @@ pub fn prepare(root: &Path) {
     }
     let sized = roomy(&mut v);
     let mark = format!("{theme} {bar:06x}");
-    let old = v["devtools"]["preferences"]["madify"].as_str().map(String::from);
+    let old = v["devtools"]["preferences"]["kiosy"].as_str().map(String::from);
     if old.as_deref() == Some(&mark) && !sized {
         return;
     }
@@ -195,7 +195,7 @@ pub fn prepare(root: &Path) {
         v["devtools"]["preferences"] = serde_json::json!({});
     }
     let p = &mut v["devtools"]["preferences"];
-    p["madify"] = mark.into();
+    p["kiosy"] = mark.into();
     // The value itself is JSON text.
     if old.as_deref().and_then(|o| o.split(' ').next()) != Some(theme) {
         p["uiTheme"] = format!("\"{theme}\"").into();
@@ -204,7 +204,7 @@ pub fn prepare(root: &Path) {
         p["closeable-tabs"] = r#"{"welcome":false,"security":true,"heap-profiler":true,"resources":true,"lighthouse":true,"timeline":true,"network":true}"#.into();
         p["panel-selectedTab"] = "\"elements\"".into();
     }
-    let tmp = file.with_extension("madify");
+    let tmp = file.with_extension("kiosy");
     let _ = std::fs::create_dir_all(root.join("Default"));
     if std::fs::write(&tmp, v.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, &file);

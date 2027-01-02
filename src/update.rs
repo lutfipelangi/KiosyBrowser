@@ -42,6 +42,16 @@ fn newer(new: &str, now: &str) -> bool {
     matches!((numbers(new), numbers(now)), (Some(a), Some(b)) if a > b)
 }
 
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Below the trusted prefix, and not a path that climbs out of it again.
+fn is_trusted(url: &str, trusted: &str) -> bool {
+    let clean = !url.contains("..") && !url.contains(|c: char| c.is_whitespace() || c == '\\' || c == '%');
+    clean && url.to_ascii_lowercase().starts_with(&trusted.to_ascii_lowercase())
+}
+
 /// The latest release, when it is newer than this version and its installer has a digest.
 pub fn check(api: &str, trusted: &str) -> Option<News> {
     let raw = http("GET", api, "Accept: application/vnd.github+json", &[]).ok()?;
@@ -53,8 +63,7 @@ pub fn check(api: &str, trusted: &str) -> Option<News> {
     let a = v.get("assets")?.as_array()?.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(SETUP))?;
     let url = a.get("browser_download_url")?.as_str()?;
     let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?;
-    let ok = url.to_ascii_lowercase().starts_with(&trusted.to_ascii_lowercase());
-    ok.then(|| News { version: tag.trim_start_matches(['v', 'V']).into(), url: url.into(), sha: sha.to_ascii_lowercase() })
+    (is_sha256(sha) && is_trusted(url, trusted)).then(|| News { version: tag.trim_start_matches(['v', 'V']).into(), url: url.into(), sha: sha.to_ascii_lowercase() })
 }
 
 /// Download the installer into `dir`. A file whose digest does not match is never written.
@@ -65,8 +74,12 @@ pub fn fetch(n: &News, dir: &Path) -> Result<PathBuf, String> {
         return Err("SHA-256".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let file = dir.join(SETUP);
-    std::fs::write(&file, raw).map_err(|e| e.to_string())?;
+    // Written under another name first: a disk that fills up halfway must not leave an installer that looks whole.
+    let (file, part) = (dir.join(SETUP), dir.join(format!("{SETUP}.part")));
+    std::fs::write(&part, raw).and_then(|_| std::fs::rename(&part, &file)).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.to_string()
+    })?;
     Ok(file)
 }
 

@@ -3,6 +3,7 @@
 //! WebView2 only starts when a site is opened.
 mod app;
 mod blocker;
+mod cookies;
 mod crx;
 mod engine;
 mod gfx;
@@ -14,8 +15,10 @@ mod lang;
 mod media;
 mod note;
 mod passwords;
+mod pip;
 mod scene;
 mod shell;
+mod spell;
 mod store;
 mod translate;
 mod update;
@@ -32,7 +35,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFre
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData, COPYDATASTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
@@ -73,10 +76,25 @@ fn main() {
         dir.hash(&mut h);
         let tag = HSTRING::from(format!("Kiosy Browser-{:016x}", h.finish()));
         if !private {
-            let _mutex = CreateMutexW(None, false, &tag); // deliberately kept alive until the process ends
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                hand_over(&tag, url);
-                return;
+            // The mutex is deliberately kept until the process ends.
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(18);
+            loop {
+                let mutex = CreateMutexW(None, false, &tag);
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    break;
+                }
+                if hand_over(&tag, url.as_deref()) {
+                    return;
+                }
+                // The other Kiosy has no window: it is still closing, or has only just started.
+                if let Ok(h) = mutex {
+                    let _ = CloseHandle(h);
+                }
+                if std::time::Instant::now() > until {
+                    fatal("Kiosy is still closing. Wait a moment, then open it again.");
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
         if let Err(e) = run(dir, private, url, &tag) {
@@ -89,24 +107,29 @@ fn fatal(t: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(t), w!("Kiosy Browser"), MB_OK | MB_ICONERROR) };
 }
 
-/// Hand the address over to the window that is already open.
-unsafe fn hand_over(tag: &HSTRING, url: Option<String>) {
+/// Hand the address over to the window that is already open. False when there is no such window.
+unsafe fn hand_over(tag: &HSTRING, url: Option<&str>) -> bool {
     let mut after = None;
     while let Ok(hwnd) = FindWindowExW(None, after, CLASS, PCWSTR::null()) {
         after = Some(hwnd);
         if GetPropW(hwnd, tag).is_invalid() {
             continue;
         }
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false; // still being prepared
+        }
+        // The other window may be busy; this process must not wait for it forever.
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
-        if let Some(u) = &url {
+        if let Some(u) = url {
             let c = COPYDATASTRUCT { dwData: COPY_ID, cbData: u.len() as u32, lpData: u.as_ptr() as *mut _ };
-            SendMessageW(hwnd, WM_COPYDATA, None, Some(LPARAM(&c as *const _ as isize)));
+            SendMessageTimeoutW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as isize), SMTO_NORMAL, 10_000, None);
         }
-        return;
+        return true;
     }
+    false
 }
 
 /// True when Windows uses dark mode for applications.
@@ -213,6 +236,9 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     let _ = ShowWindow(hwnd, if big { SW_SHOWMAXIMIZED } else { SW_SHOWDEFAULT });
     drain();
     SetTimer(Some(hwnd), 1, 5000, None);
+    if !private {
+        std::thread::spawn(shell::keep_registered);
+    }
 
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
@@ -222,6 +248,9 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
         }
     }
     app::release_downloads();
+    // Everything is saved and the windows are gone. An ordinary exit still cleans up what Windows holds for the
+    // notifications, and that can hang for good, after which Kiosy does not open again.
+    let _ = TerminateProcess(GetCurrentProcess(), 0);
     Ok(())
 }
 
@@ -427,6 +456,21 @@ unsafe fn frame_px(hwnd: HWND) -> i32 {
     GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)
 }
 
+/// Which edges of this monitor belong to a taskbar that hides itself: left, top, right, bottom.
+unsafe fn hidden_bars(hwnd: HWND) -> [bool; 4] {
+    use windows::Win32::UI::Shell::*;
+    let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+    if SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 & ABS_AUTOHIDE == 0 {
+        return [false; 4];
+    }
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+    [ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM].map(|edge| {
+        let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, uEdge: edge, rc: mi.rcMonitor, ..Default::default() };
+        SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut d) != 0
+    })
+}
+
 unsafe fn hit_test(hwnd: HWND, lp: LPARAM) -> u32 {
     let (x, y) = client_xy(hwnd, lp);
     let at = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| a.strip_at(x, y)))).unwrap_or(0);
@@ -454,6 +498,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         app::WM_MEDIA => dispatch(Ev::MediaMsg),
         app::WM_NOTE => dispatch(note::from_window(wp.0, lp.0)),
         app::WM_SYNC => dispatch(Ev::SyncDone),
+        app::WM_PIP => dispatch(Ev::PipAt(pip::unpack(wp.0, lp.0))),
         app::WM_UPDATE => dispatch(Ev::Update),
         WM_KEYDOWN => dispatch(Ev::Key(wp.0 as u16)),
         WM_PAINT => {
@@ -494,6 +539,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             3 => Ev::DlTick,
             4 => Ev::Peek,
             5 => Ev::SideTick,
+            6 => Ev::Settled,
             _ => Ev::Tick,
         }),
         WM_SETTINGCHANGE => dispatch(Ev::Theme),
@@ -503,7 +549,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let top = p.rgrc[0].top;
             let r = DefWindowProcW(hwnd, msg, wp, lp);
             let framed = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-            p.rgrc[0].top = top + if framed && IsZoomed(hwnd).as_bool() { frame_px(hwnd) } else { 0 };
+            let full = framed && IsZoomed(hwnd).as_bool();
+            p.rgrc[0].top = top + if full { frame_px(hwnd) } else { 0 };
+            if full {
+                // A hidden taskbar only comes out when the window leaves it a thin line to touch.
+                let [left, up, right, down] = hidden_bars(hwnd).map(|b| if b { 2 } else { 0 });
+                let c = &mut p.rgrc[0];
+                (c.left, c.top, c.right, c.bottom) = (c.left + left, c.top + up, c.right - right, c.bottom - down);
+            }
             return r;
         }
         WM_NCHITTEST => {
@@ -590,6 +643,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_ENDSESSION => dispatch(Ev::Save),
         WM_CLOSE => dispatch(Ev::Cmd(app::Cmd::Quit)),
         WM_DESTROY => {
+            // Closing the web engine can hang. Everything is saved by now, and a process left behind would keep Kiosy
+            // from opening again.
+            std::thread::spawn(|| unsafe {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                let _ = TerminateProcess(GetCurrentProcess(), 0);
+            });
             let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));
             drop(app);
             PostQuitMessage(0);
@@ -618,7 +677,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_SHOWWINDOW if lp.0 == SW_PARENTOPENING.0 as isize => LRESULT(0), // suggestions do not come back
         WM_LBUTTONDOWN => {
-            dispatch(Ev::SuggestClick(xy(lp).1));
+            let (x, y) = xy(lp);
+            dispatch(Ev::SuggestClick(x, y));
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -692,6 +752,33 @@ unsafe extern "system" fn ext_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     if msg == WM_ACTIVATE && wp.0 & 0xffff == 0 || msg == WM_CLOSE {
         app::post(Ev::Ext(app::ExtEv::Blur(hwnd.0 as isize)));
         return LRESULT(0);
+    }
+    // Only the panel beside the page has something of its own to paint; the small window is all page.
+    if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0 {
+        match msg {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut ps);
+                APP.with(|a| {
+                    if let Some(a) = a.try_borrow().ok().as_ref().and_then(|a| a.as_ref()) {
+                        a.paint_panel(hwnd, dc);
+                    }
+                });
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_LBUTTONUP => {
+                let (x, y) = xy(lp);
+                APP.with(|a| {
+                    if let Some(a) = a.try_borrow_mut().ok().as_mut().and_then(|a| a.as_mut()) {
+                        a.panel_click(hwnd, x, y);
+                    }
+                });
+                return LRESULT(0);
+            }
+            _ => {}
+        }
     }
     DefWindowProcW(hwnd, msg, wp, lp)
 }
@@ -898,6 +985,11 @@ pub fn pick_crx(owner: HWND) -> Option<PathBuf> {
 
 pub fn pick_csv(owner: HWND) -> Option<PathBuf> {
     pick_file(owner, lang::tr("Impor kata sandi"), "CSV\0*.csv\0\0")
+}
+
+/// A file to open in a tab.
+pub fn pick_page(owner: HWND) -> Option<PathBuf> {
+    pick_file(owner, lang::tr("Buka berkas"), "HTML, PDF, SVG, TXT, JPG, PNG, MP4\0*.html;*.htm;*.mhtml;*.xhtml;*.pdf;*.svg;*.txt;*.md;*.json;*.xml;*.jpg;*.jpeg;*.png;*.gif;*.webp;*.avif;*.bmp;*.mp4;*.webm;*.mp3;*.ogg;*.wav\0*.*\0*.*\0\0")
 }
 
 fn pick_file(owner: HWND, title: &str, filter: &str) -> Option<PathBuf> {

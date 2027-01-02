@@ -36,7 +36,7 @@ const fn act(id: &'static str, label: &'static str, cmd: Cmd, main: u32, also: &
     Act { id, label, cmd, main, also }
 }
 
-pub const ACTS: [Act; 22] = [
+pub const ACTS: [Act; 23] = [
     act("new-tab", "Tab baru", Cmd::NewTab, ctrl(VK_T), &[ctrl(VK_N)]),
     act("ember", "Tab Kilat", Cmd::Burn, ctrl_shift(VK_E), &[]),
     act("close-tab", "Tutup tab", Cmd::CloseTab, ctrl(VK_W), &[ctrl(VK_F4)]),
@@ -54,6 +54,7 @@ pub const ACTS: [Act; 22] = [
     act("history", "Riwayat", Cmd::History, ctrl(VK_H), &[]),
     act("downloads", "Unduhan", Cmd::Downloads, ctrl(VK_J), &[]),
     act("save-page", "Simpan halaman", Cmd::SavePage, ctrl(VK_S), &[]),
+    act("open-file", "Buka berkas", Cmd::OpenFile, ctrl(VK_O), &[]),
     act("private", "Jendela privat", Cmd::Private, ctrl_shift(VK_N), &[]),
     act("full-screen", "Layar penuh", Cmd::Fullscreen, plain(VK_F11), &[]),
     act("pip", "Video di jendela kecil", Cmd::Pip, alt(VK_P), &[]),

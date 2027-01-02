@@ -59,6 +59,8 @@ thread_local! {
 }
 
 pub const WM_DRAIN: u32 = WM_APP + 1;
+/// Milliseconds a window must keep its size before the wallpaper is made for it.
+pub(super) const WALL_MS: u128 = 180;
 /// Sent by the painting thread when the wallpaper is finished.
 pub const WM_SCENE: u32 = WM_APP + 2;
 /// Sent by the Google sign-in thread when it is finished.
@@ -75,6 +77,8 @@ pub const WM_TRANSLATE: u32 = WM_APP + 7;
 pub const WM_MEDIA: u32 = WM_APP + 8;
 /// The user clicked or closed a website's notification.
 pub const WM_NOTE: u32 = WM_APP + 9;
+/// The small video window closed; the parameters hold its last place.
+pub const WM_PIP: u32 = WM_APP + 10;
 /// Tab, the playlist that was read, and what it holds.
 type MediaReply = (u64, String, Vec<crate::media::MediaItem>);
 type Painted = (String, i32, i32, Vec<u32>);
@@ -84,7 +88,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print, SavePage,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader, Translate, Media,
+    Pip, SideTabs, Extensions, Reader, Translate, Media, OpenFile,
 }
 
 pub enum ExtEv {
@@ -141,7 +145,6 @@ pub enum Ev {
     UrlCom,
     MarkRename(usize),
     CloseTab(u64),
-    ForceClose(u64),
     CloseOthers(u64),
     /// Right-click on a page, the choice of an entry, and an entry that opens more of them.
     PageMenu(u64, engine::PageMenu),
@@ -182,7 +185,7 @@ pub enum Ev {
     MoveMenu(usize),
     MoveMark(usize, String),
     FolderNew(usize),
-    FolderRename(usize),
+    FolderRename(String),
     FolderOpen(String),
     /// Move everything out of a folder.
     FolderFree(String),
@@ -202,6 +205,8 @@ pub enum Ev {
     Save,
     Tick,
     SceneReady,
+    /// The window has kept its size for a moment.
+    Settled,
     MouseDown(i32, i32, u8),
     MouseUp(i32, i32),
     MouseMove(i32, i32, bool),
@@ -217,9 +222,13 @@ pub enum Ev {
     SeekFocus,
     SeekOpen,
     SeekClear,
-    /// Scroll one of Madify's own pages with this key.
+    /// Scroll one of Kiosy's own pages with this key.
     Scroll(u16),
-    SuggestClick(i32),
+    /// Position in the list, counted from its corner.
+    SuggestClick(i32, i32),
+    /// A new tab in this group.
+    TabIn(u8),
+    Ungroup(u8),
     Anim,
     Theme,
     /// Put every other tab to sleep now.
@@ -237,7 +246,7 @@ pub enum Ev {
     DlNew(u64, ICoreWebView2DownloadOperation),
     /// A download that waits for the user to choose where to save it.
     DlAsk(engine::DlAsk),
-    /// The zoom of a page changed without Madify's buttons.
+    /// The zoom of a page changed without Kiosy's buttons.
     Zoomed(u64),
     DlTick,
     /// The side tab bar should widen or shrink.
@@ -254,6 +263,15 @@ pub enum Ev {
     Key(u16),
     /// Picture-in-picture result: turned on, or turned off. Both false means it failed.
     Pip(u64, bool, bool),
+    PipAt(crate::pip::Place),
+    /// Replace the selected word in this tab with a better spelling.
+    Spell(u64, String),
+    /// Open this address although the certificate of its site is not valid.
+    CertAllow(String),
+    /// Block ads on this site, or stop doing so.
+    BlockSite(String),
+    /// The engine has taken over the changed rules.
+    BlockReady,
     /// Import bookmarks from another browser's file.
     Import(PathBuf),
     /// Read passwords from an exported file, then add them once the user agrees.
@@ -321,12 +339,19 @@ pub enum Modal {
     TabMenu(u64, bool),
     /// The page's right-click menu, for this tab. 0: the contents of one of its entries.
     PageMenu(u64, engine::PageMenu),
+    AskCert(String),
     GroupMenu(u64),
     ProfileMenu,
     MarkMenu(usize),
     /// Folder contents, folder options, and the choice of a destination folder.
     FolderList(usize),
-    FolderMenu(usize),
+    FolderMenu(String),
+    /// What to do with a page that was just bookmarked, or was already.
+    StarMenu(usize),
+    GroupHead(u8),
+    /// Remove a bookmark that was found from the address box.
+    AskMark(usize),
+    OpenFile,
     MoveMenu(usize),
     /// Bookmarks that do not fit on the bar, starting at this index.
     MoreMarks(usize),
@@ -360,7 +385,6 @@ pub enum Modal {
     HomeMenu,
     EditMenu,
     Msg(String),
-    ConfirmClose(u64),
     ConfirmQuit,
     ConfirmClearHistory,
     ConfirmClearData,
@@ -376,7 +400,7 @@ enum Hit {
     Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Side, Back, Forward, Reload, Home, Star, Reader, Translate, Media, Menu, Omni, Tool(u8),
     Mark(usize), Folder(usize), MoreMarks(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark, Seek, SeekClear, Bar,
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
-    Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
+    Downloads, PickDns, TrustCert, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -542,6 +566,14 @@ pub struct App {
     bar_from: (i32, i32),
     /// The bookmark being moved, or whose folder is being renamed, through a dialog.
     mark_for: usize,
+    /// The folder being renamed.
+    dir_for: String,
+    /// Closed tabs whose downloads are still running. Their pages stay loaded, unseen and silent, until those end.
+    parked: Vec<Tab>,
+    /// Tab that is loaded again once the ad blocker has its new rules.
+    reblock: Option<u64>,
+    /// Group of the pressed tab before it was dragged.
+    drag_group: u8,
     /// The settings row drawn last: its bottom edge and its color. A row that starts right there joins its card.
     last_row: std::cell::Cell<(i32, u32)>,
     /// Settings rows are drawn on the page itself, without cards.
@@ -554,6 +586,8 @@ pub struct App {
     save_warned: bool,
     env: Option<Env>,
     env_creating: bool,
+    /// Cookies imported from another browser, waiting for a web view so they can enter the shared cookie store.
+    pending_cookies: Vec<crate::cookies::Cookie>,
     last_death: Option<Instant>,
     tabs: Vec<Tab>,
     active: usize,
@@ -561,17 +595,20 @@ pub struct App {
     closed: Vec<(String, String)>,
     /// Site logos by host, read from disk when first drawn; see `logo`. `None`: this site has no saved logo.
     icons: std::cell::RefCell<HashMap<String, Option<Rc<Image>>>>,
-    /// Hosts whose logo has been requested since Madify was opened.
+    /// Hosts whose logo has been requested since Kiosy was opened.
     icons_asked: std::collections::HashSet<String>,
     /// Latest favicon PNG bytes per host, saved when the site is bookmarked.
     fav_bytes: HashMap<String, Vec<u8>>,
     /// List of tab groups (index = group id - 1).
     groups: Vec<store::Group>,
     modals: Vec<Modal>,
-    /// The screen's DPI with the chosen interface size applied; everything Madify draws uses this one.
+    /// The screen's DPI with the chosen interface size applied; everything Kiosy draws uses this one.
     dpi: i32,
     screen_dpi: i32,
     fonts: Fonts,
+    /// DPI of the tab bar and toolbar, and their fonts when they differ from the rest.
+    bar_dpi: i32,
+    bar_fonts: Option<(i32, Fonts)>,
     pub dark: bool,
     edit_brush: HBRUSH,
     hits: Vec<(RECT, Hit)>,
@@ -587,7 +624,7 @@ pub struct App {
     typed: bool,
     shown_url: (u64, String),
     sugg: Vec<Bookmark>,
-    /// The last text typed in the address box, without the part Madify added.
+    /// The last text typed in the address box, without the part Kiosy added.
     last_typed: String,
     /// The completed text in the address box, and the address it opens.
     fill: Option<(String, String)>,
@@ -599,6 +636,9 @@ pub struct App {
     user_full: bool,
     windowed: Option<(isize, WINDOWPLACEMENT)>,
     wall: Option<(String, Surface)>,
+    /// When the wallpaper was last painted, and when the window last changed its size.
+    wall_used: Instant,
+    sized: Instant,
     painting: Option<std::sync::mpsc::Receiver<Painted>>,
     mem: Vec<(String, u64)>,
     minute: u16,
@@ -608,7 +648,7 @@ pub struct App {
     pop_closed: Option<(u8, Instant)>,
     /// Where on the screen the next menu opens, when that is not at the mouse.
     menu_at: Option<POINT>,
-    /// Sites that asked to show notifications since Madify was opened.
+    /// Sites that asked to show notifications since Kiosy was opened.
     note_asked: Vec<String>,
     anim: HashMap<Hit, f32>,
     /// Switch positions 0..1: ad blocking, bookmarks bar, tab restore, Living Crater.
@@ -617,7 +657,7 @@ pub struct App {
     side_hot: bool,
     side_open: bool,
     side_scroll: i32,
-    /// Width of the "Install in Madify" button in the address box.
+    /// Width of the "Install in Kiosy" button in the address box.
     offer_w: i32,
     /// The tab last made sure to be visible in the side bar.
     side_seen: u64,
@@ -664,6 +704,8 @@ pub struct App {
     zooms: std::collections::BTreeMap<String, f64>,
     exts: Vec<ext::Ext>,
     ext_pop: Option<ext::ExtPop>,
+    /// The panel beside the page, with the id of its extension.
+    ext_side: Option<(String, ext::ExtPop)>,
     /// The extension allowed to capture tab audio in the running engine.
     pub(super) grab: String,
     /// The running engine does not store its web cache on disk.
@@ -741,6 +783,8 @@ impl App {
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
         engine::ADBLOCK.set(set.adblock);
+        engine::set_certs(&set.certs);
+        crate::blocker::set_scope(set.block_at, &set.block_sites);
         let home = dir.clone();
         let blocker = Some(std::thread::spawn(move || crate::blocker::prepare(&home)));
         engine::STILL.set(set.no_autoplay);
@@ -769,6 +813,10 @@ impl App {
             seek_page: Page::Bookmarks,
             bar_from: (0, 0),
             mark_for: 0,
+            dir_for: String::new(),
+            parked: Vec::new(),
+            reblock: None,
+            drag_group: 0,
             last_row: std::cell::Cell::new((i32::MIN, 0)),
             flat: std::cell::Cell::new(false),
             walls_all: false,
@@ -781,6 +829,7 @@ impl App {
             save_warned: false,
             env: None,
             env_creating: false,
+            pending_cookies: Vec::new(),
             last_death: None,
             tabs: vec![],
             active: 0,
@@ -794,6 +843,8 @@ impl App {
             dpi: size,
             screen_dpi: dpi as i32,
             fonts: Fonts::new(size),
+            bar_dpi: size,
+            bar_fonts: None,
             dark: true,
             edit_brush: HBRUSH::default(),
             hits: vec![],
@@ -816,6 +867,8 @@ impl App {
             user_full: false,
             windowed: None,
             wall: None,
+            wall_used: Instant::now(),
+            sized: Instant::now(),
             painting: None,
             mem: vec![],
             minute: 99,
@@ -858,7 +911,7 @@ impl App {
             upd: None,
             asked: None,
             exts: vec![],
-            ext_pop: None, grab: String::new(), lean: false, soft: false,
+            ext_pop: None, ext_side: None, grab: String::new(), lean: false, soft: false,
             ext_busy: None,
             ext_synced: false,
             blocker,
@@ -880,7 +933,7 @@ impl App {
         app.load_sync();
         app.start_sync();
         app.mem = engine::memory_report(None);
-        app.set_edit_font();
+        app.rescale();
         app.apply_mode();
         app
     }
@@ -914,6 +967,17 @@ impl App {
 
     fn s(&self, v: i32) -> i32 {
         v * self.dpi / 96
+    }
+    /// Like `s`, for the tab bar and toolbar, which can keep their own size.
+    fn b(&self, v: i32) -> i32 {
+        v * self.bar_dpi / 96
+    }
+    /// Swap in the size of the bars while they are painted; calling it again puts the normal size back.
+    fn bar_size(&mut self) {
+        if let Some((dpi, fonts)) = &mut self.bar_fonts {
+            std::mem::swap(&mut self.dpi, dpi);
+            std::mem::swap(&mut self.fonts, fonts);
+        }
     }
     fn col(&self) -> Colors {
         colors(self.set.accent, self.dark, self.black())
@@ -964,6 +1028,35 @@ impl App {
         let limit = if self.set.mem_limit == 0 { 800 } else { self.set.mem_limit };
         (self.mem_total() as f32 / limit as f32).clamp(0.0, 1.0)
     }
+    /// Turn the ad blocker off for this site, or on again.
+    fn block_site(&mut self, url: &str) {
+        let Some(d) = store::site_of(url) else { return };
+        if store::on_site(&self.set.block_sites, url) {
+            self.set.block_sites.retain(|s| !store::on_site(std::slice::from_ref(s), url));
+        } else {
+            if self.set.block_at == 0 {
+                // The list was not in use, so it must not bring back sites from earlier.
+                self.set.block_at = 1;
+                self.set.block_sites.clear();
+            }
+            self.set.block_sites.push(d);
+        }
+        if self.set.block_at == 1 && self.set.block_sites.is_empty() {
+            self.set.block_at = 0;
+        }
+        self.save_settings();
+        // The rules are replaced in the background; a page reloaded before that would still get the old ones.
+        self.reblock = (self.cur().url == url).then(|| self.cur().id);
+        if !self.switch_blocker() {
+            self.blocker_ready();
+        }
+    }
+    /// The blocker has its new rules: load the page again whose site was just switched.
+    fn blocker_ready(&mut self) {
+        if self.reblock.take() == Some(self.cur().id) {
+            self.command(Cmd::Reload);
+        }
+    }
     /// Add a site to the list that is never put to sleep.
     fn keep_awake(&mut self, text: &str) {
         if let Some(d) = store::site_of(text) {
@@ -979,7 +1072,7 @@ impl App {
     /// button, 3 = another button.
     pub fn strip_at(&self, x: i32, y: i32) -> u8 {
         // In full screen the window is not moved or resized; every click belongs to the application.
-        if self.full() || y >= self.s(if self.set.side_tabs { 48 } else { 40 }) - self.trim() {
+        if self.full() || y >= self.b(if self.set.side_tabs { 48 } else { 40 }) - self.trim() {
             return 0;
         }
         match self.find(x, y) {
@@ -990,7 +1083,8 @@ impl App {
     }
     fn set_edit_font(&self) {
         unsafe {
-            SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
+            let bar = self.bar_fonts.as_ref().map_or(&self.fonts, |f| &f.1);
+            SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(bar.bold.0 .0 as usize)), Some(LPARAM(1)));
             SendMessageW(self.seek_box, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
         }
     }
@@ -1011,7 +1105,7 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.base_h() + if self.bar_on() { self.s(if self.set.compact { 29 } else { 32 }) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.base_h() + if self.bar_on() { self.b(if self.set.compact { 29 } else { 32 }) } else { 0 } + if self.news.is_some() { self.b(NOTICE) } else { 0 }
         }
     }
 
@@ -1034,31 +1128,31 @@ impl App {
 
     /// With vertical tabs, the toolbar moves up into the place of the tab bar.
     fn lift(&self) -> i32 {
-        if self.set.side_tabs { self.s(40) } else { 0 }
+        if self.set.side_tabs { self.b(40) } else { 0 }
     }
     /// How much is trimmed above the toolbar in compact mode.
     fn trim(&self) -> i32 {
         match (self.set.compact, self.set.side_tabs) {
             (false, _) => 0,
-            (true, false) => self.s(9),
-            (true, true) => self.s(2),
+            (true, false) => self.b(9),
+            (true, true) => self.b(2),
         }
     }
     /// Top edge of the toolbar buttons.
     fn tool_y(&self) -> i32 {
-        self.s(47) - self.lift() - self.trim()
+        self.b(47) - self.lift() - self.trim()
     }
     /// Height of the tab bar and toolbar, without the bookmarks bar.
     fn base_h(&self) -> i32 {
-        self.tool_y() + self.s(if self.set.compact { 38 } else { 41 })
+        self.tool_y() + self.b(if self.set.compact { 38 } else { 41 })
     }
     /// Width of the side tab bar. In narrow windows only its icons.
     fn side_w(&self, w: i32) -> i32 {
         match self.set.side_tabs && !self.bar_hidden() {
             false => 0,
-            true if self.set.side_shut => self.s(8),
-            true if self.set.side_slim || w < self.s(760) => self.s(60),
-            true => self.s(224),
+            true if self.set.side_shut => self.b(8),
+            true if self.set.side_slim || w < self.b(760) => self.b(60),
+            true => self.b(224),
         }
     }
 
@@ -1095,6 +1189,9 @@ impl App {
         let old = std::mem::replace(&mut self.dpi, scaled(self.screen_dpi, self.set.scale));
         self.scroll = self.scroll * self.dpi / old.max(1); // the same rows stay in view
         self.fonts = Fonts::new(self.dpi);
+        let own = self.set.bar_fixed && self.dpi != self.screen_dpi;
+        self.bar_fonts = own.then(|| (self.screen_dpi, Fonts::new(self.screen_dpi)));
+        self.bar_dpi = if own { self.screen_dpi } else { self.dpi };
         self.set_edit_font();
     }
 
@@ -1162,7 +1259,7 @@ impl App {
             page: if internal { Page::from_url(url) } else { Page::Web },
             url: if internal { String::new() } else { url.into() },
             title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
-            icon: self.logo(host_of(url)),
+            icon: self.logo(logo_key(url)),
             view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
             audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
             translated: false, translating: false, tidy: 0, zoom_due: false, tidied: None,
@@ -1239,7 +1336,8 @@ impl App {
             return;
         }
         self.dl_guard(None);
-        let pid = self.tabs.iter().find_map(|t| t.view.as_ref()).map_or(0, |v| v.process());
+        let pid = self.tabs.iter().chain(&self.parked).find_map(|t| t.view.as_ref()).map_or(0, |v| v.process());
+        self.parked.clear();
         for t in &mut self.tabs {
             t.view = None;
             t.downloads = 0;
@@ -1249,6 +1347,7 @@ impl App {
             t.audio = false;
         }
         self.ext_pop = None;
+        self.ext_side = None;
         self.ext_synced = false;
         self.page_full = false;
         self.env = None;
@@ -1340,7 +1439,7 @@ impl App {
             return;
         }
         self.fetching = true;
-        let dir = std::env::temp_dir().join("Madify-Update");
+        let dir = std::env::temp_dir().join("Kiosy-Update");
         self.update_job(move || {
             Some(match update::fetch(&n, &dir) {
                 Ok(f) => update::Msg::Ready(f),
@@ -1349,7 +1448,7 @@ impl App {
         });
     }
 
-    /// A notification from Madify itself. `file`: shown in its folder after a click.
+    /// A notification from Kiosy itself. `file`: shown in its folder after a click.
     fn tell(&self, title: String, body: String, file: Option<PathBuf>) {
         if self.set.no_notes {
             return;
@@ -1376,7 +1475,7 @@ impl App {
                 self.news = Some(n);
             }
             update::Msg::Ready(setup) => {
-                // The installer waits for Madify to close, replaces this exe, then opens it again.
+                // The installer waits for Kiosy to close, replaces this exe, then opens it again.
                 self.fetching = false;
                 let r = std::env::current_exe().and_then(|e| std::process::Command::new(setup).arg("--update").arg(e).spawn());
                 match r {
@@ -1448,7 +1547,7 @@ impl App {
             self.cur().page = Page::from_url(url);
             self.entered_page();
         } else {
-            let icon = self.logo(host_of(url));
+            let icon = self.logo(logo_key(url));
             let t = self.cur();
             t.page = Page::Web;
             t.url = url.into();
@@ -1490,23 +1589,29 @@ impl App {
     }
 
     fn close(&mut self, i: usize, force: bool) {
-        if !force && self.dl_busy(Some(self.tabs[i].id)) {
-            self.modals.push(Modal::ConfirmClose(self.tabs[i].id));
-            return;
-        }
         if self.tabs.len() == 1 {
             self.quit();
             return;
         }
-        self.dl_guard(Some(self.tabs[i].id));
-        let t = self.tabs.remove(i);
+        let busy = !force && self.dl_busy(Some(self.tabs[i].id));
+        if !busy {
+            self.dl_guard(Some(self.tabs[i].id));
+        }
+        let mut t = self.tabs.remove(i);
         if t.page == Page::Web && t.burn.is_none() {
             self.closed.push((t.url.clone(), t.title.clone()));
             if self.closed.len() > 25 {
                 self.closed.remove(0);
             }
         }
-        drop(t);
+        // The engine cancels a download together with its page, so that page waits out of sight.
+        if let (true, Some(v)) = (busy, &mut t.view) {
+            v.mute(true);
+            v.show(false);
+            self.parked.push(t);
+        } else {
+            drop(t);
+        }
         if i == self.active {
             self.active = i.min(self.tabs.len() - 1);
             self.activate(self.active);
@@ -1663,7 +1768,7 @@ impl App {
         self.icons.get_mut().retain(|_, v| v.is_some()); // the saved files may have changed
         let mut want: Vec<String> = Vec::new();
         for b in self.marks.iter().filter(|b| b.url.starts_with("http")) {
-            let host = host_of(&b.url);
+            let host = logo_key(&b.url);
             if !self.icons_asked.contains(host) {
                 self.icons_asked.insert(host.to_string());
                 want.push(b.url.clone());
@@ -1680,7 +1785,7 @@ impl App {
                 std::thread::sleep(Duration::from_secs(1)); // the first page goes first
                 while let Some(url) = next.0.get(next.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     // Thousands of bookmarks are thousands of files, so their age is not checked on the window's thread.
-                    if icon::stale(&dir, host_of(url)) && icon::fetch(&dir, url) && tx.send(crate::crx::Msg::Icon(host_of(url).to_string())).is_ok() {
+                    if icon::stale(&dir, logo_key(url)) && icon::fetch(&dir, url) && tx.send(crate::crx::Msg::Icon(logo_key(url).to_string())).is_ok() {
                         let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_EXT, WPARAM(0), LPARAM(0)) };
                     }
                 }
@@ -1739,7 +1844,9 @@ impl App {
             Ev::ViewReady(id, r) => self.view_ready(id, r),
             Ev::EngineDied => {
                 if self.env.take().is_some() {
+                    self.parked.clear();
                     self.ext_pop = None;
+                    self.ext_side = None;
                     self.ext_synced = false;
                     for t in &mut self.tabs {
                         t.view = None;
@@ -1776,8 +1883,8 @@ impl App {
             Ev::Source(id, url, new_doc) => {
                 if let Some(i) = self.index(id) {
                     let moved = host_of(&url) != host_of(&self.tabs[i].url);
-                    if moved {
-                        self.tabs[i].icon = self.logo(host_of(&url));
+                    if logo_key(&url) != logo_key(&self.tabs[i].url) {
+                        self.tabs[i].icon = self.logo(logo_key(&url));
                     }
                     // Sites such as YouTube change pages without reloading.
                     let t = &mut self.tabs[i];
@@ -1837,9 +1944,9 @@ impl App {
             }
             Ev::Favicon(id, img, bytes) => {
                 if let Some(i) = self.index(id) {
-                    let host = host_of(&self.tabs[i].url).to_string();
+                    let host = logo_key(&self.tabs[i].url).to_string();
                     let img = img.map(Rc::new);
-                    let marked = self.marks.iter().any(|b| host_of(&b.url) == host);
+                    let marked = self.marks.iter().any(|b| logo_key(&b.url) == host);
                     // A sharper bookmark logo is not replaced by the small one from the page.
                     let sharper = marked && matches!((self.logo(&host), &img), (Some(a), Some(b)) if a.size().0 > b.size().0);
                     if let Some(m) = &img {
@@ -1851,7 +1958,7 @@ impl App {
                             all.insert(host.clone(), Some(m.clone()));
                         }
                     }
-                    // Save the site's logo so that bookmarks keep it after Madify is reopened.
+                    // Save the site's logo so that bookmarks keep it after Kiosy is reopened.
                     if !self.private && !bytes.is_empty() {
                         if marked && !sharper {
                             let _ = std::fs::write(store::icon_file(&self.dir, &host), &bytes);
@@ -1871,10 +1978,11 @@ impl App {
                 }
             }
             Ev::Download(id, d) => {
-                if let Some(i) = self.index(id) {
-                    self.tabs[i].downloads = (self.tabs[i].downloads + d).max(0);
+                if let Some(t) = self.tabs.iter_mut().chain(&mut self.parked).find(|t| t.id == id) {
+                    t.downloads = (t.downloads + d).max(0);
                 }
                 self.dl_poll();
+                self.parked.retain(|t| t.downloads > 0);
             }
             Ev::PageFullscreen(id, on) => {
                 if self.tabs[self.active].id == id {
@@ -1882,6 +1990,9 @@ impl App {
                 }
             }
             Ev::OpenTab(id, u) => {
+                if self.open_panel(&u) {
+                    return;
+                }
                 // Links from an Ember tab stay in one, with the same time left.
                 let burn = self.index(id).and_then(|i| self.tabs[i].burn);
                 self.open_with(&u, burn);
@@ -1919,14 +2030,10 @@ impl App {
                 }
             }
             Ev::CloseTab(engine::POP_ID) => self.ext_pop = None,
+            Ev::CloseTab(engine::SIDE_ID) => self.ext_side = None,
             Ev::CloseTab(id) => {
                 if let Some(i) = self.index(id) {
                     self.close(i, false);
-                }
-            }
-            Ev::ForceClose(id) => {
-                if let Some(i) = self.index(id) {
-                    self.close(i, true);
                 }
             }
             Ev::CloseOthers(id) => {
@@ -1948,7 +2055,7 @@ impl App {
                 let t = &self.tabs[self.active];
                 let private = t.burn.is_some() || self.private;
                 if let (true, false, false, Some(o)) = (t.id == id, private, self.set.no_notes, crate::note::origin(&url)) {
-                    // A site that asks by itself, without a click, gets one question until Madify is closed.
+                    // A site that asks by itself, without a click, gets one question until Kiosy is closed.
                     let first = !self.note_asked.iter().any(|a| a == o);
                     if first {
                         self.note_asked.push(o.into());
@@ -1985,7 +2092,7 @@ impl App {
             Ev::Note(m) => {
                 paint = false;
                 if !self.set.no_notes && self.set.notes.contains(&m.origin) {
-                    let host = host_of(&m.origin).to_string();
+                    let host = logo_key(&m.origin).to_string();
                     let icon = Some(store::icon_file(&self.dir, &host)).filter(|p| p.exists());
                     let _ = crate::note::show(self.hwnd, &self.dir, m, &host, icon.as_deref());
                 }
@@ -2085,6 +2192,20 @@ impl App {
                     self.save_all();
                 }
             }
+            Ev::TabIn(g) => {
+                if self.groups.get(g as usize - 1).is_some() {
+                    let i = self.add_tab("kiosy://home", "");
+                    self.tabs[i].group = g;
+                    self.activate(i);
+                    self.reorder();
+                    self.save_all();
+                }
+            }
+            Ev::Ungroup(g) => {
+                self.tabs.iter_mut().filter(|t| t.group == g).for_each(|t| t.group = 0);
+                self.reorder();
+                self.save_all();
+            }
             Ev::Recolor(g, c) => {
                 if let Some(info) = self.groups.get_mut(g as usize - 1) {
                     info.color = c;
@@ -2126,24 +2247,22 @@ impl App {
                 self.mark_for = i;
                 self.open_name(ui::FOLDER_NEW, "");
             }
-            Ev::FolderRename(i) => {
-                if let Some(f) = self.marks.get(i).map(|m| m.folder.clone()) {
-                    self.mark_for = i;
-                    self.open_name(ui::FOLDER_NAME, &f);
-                }
+            Ev::FolderRename(f) => {
+                self.open_name(ui::FOLDER_NAME, store::split_dir(&f).1);
+                self.dir_for = f;
             }
             Ev::FolderOpen(f) => {
                 // Limited so that a large folder does not open hundreds of tabs at once.
-                let l: Vec<String> = self.marks.iter().filter(|m| m.folder == f).take(20).map(|m| m.url.clone()).collect();
+                let l: Vec<String> = self.marks.iter().filter(|m| store::inside(&m.folder, &f)).take(20).map(|m| m.url.clone()).collect();
                 l.iter().for_each(|u| self.open_new(u));
             }
             Ev::FolderFree(f) => {
-                self.marks.iter_mut().filter(|m| m.folder == f).for_each(|m| m.folder.clear());
+                store::rename_dir(&mut self.marks, &f, store::split_dir(&f).0);
                 self.save_marks();
             }
             Ev::FolderAsk(f) => self.modals.push(Modal::AskFolder(f)),
             Ev::FolderDel(f) => {
-                self.marks.retain(|m| m.folder != f);
+                self.marks.retain(|m| !store::inside(&m.folder, &f));
                 self.save_marks();
             }
             Ev::DelBookmark(i) => {
@@ -2197,7 +2316,7 @@ impl App {
                 self.cur().seen = Instant::now();
                 self.hide_suggest();
                 // The window was minimized: nothing is visible, so put the tabs to sleep at once and release their
-                // memory, which keeps Madify light while working in other applications. sync() first so that the
+                // memory, which keeps Kiosy light while working in other applications. sync() first so that the
                 // view is hidden (required by TrySuspend), only then suspend.
                 if min {
                     self.sync();
@@ -2234,6 +2353,10 @@ impl App {
                 paint = self.tick();
             }
             Ev::Update => self.update_msg(),
+            Ev::Settled => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), 6) };
+                paint = self.intro.is_some() || self.tabs[self.active].page == Page::Home;
+            }
             Ev::SceneReady => {
                 if let Some((key, w, h, px)) = self.painting.take().and_then(|r| r.try_recv().ok()) {
                     let dc = unsafe { GetDC(Some(self.hwnd)) };
@@ -2251,11 +2374,40 @@ impl App {
             Ev::Pip(id, on, off) => {
                 if let Some(i) = self.index(id) {
                     self.tabs[i].pip = on;
+                    if let (true, Some(v)) = (on, &self.tabs[i].view) {
+                        crate::pip::follow(self.hwnd, v.process(), self.set.pip_at, WM_PIP);
+                    }
                 }
                 if !on && !off {
                     self.modals.push(Modal::Msg(tr("Tidak ada video yang bisa dipindah di halaman ini. Putar videonya dulu, lalu coba lagi.").into()));
                 }
             }
+            Ev::PipAt(p) => {
+                paint = false;
+                self.tabs.iter_mut().for_each(|t| t.pip = false);
+                if self.set.pip_at != Some(p) {
+                    self.set.pip_at = Some(p);
+                    self.save_settings();
+                }
+            }
+            Ev::Spell(id, word) => {
+                if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
+                    v.focus();
+                    v.fix_word(&word);
+                }
+            }
+            Ev::CertAllow(url) => {
+                let host = host_of(&url).to_string();
+                engine::allow_cert(&host);
+                // Private windows and Ember tabs leave no site names behind: allowed until Kiosy is closed.
+                if !self.private && self.cur().burn.is_none() && !self.set.certs.contains(&host) {
+                    self.set.certs.push(host);
+                    self.save_settings();
+                }
+                self.navigate(&url);
+            }
+            Ev::BlockSite(url) => self.block_site(&url),
+            Ev::BlockReady => self.blocker_ready(),
             Ev::Import(f) => self.import(&f),
             Ev::ImportFile => self.modals.push(Modal::ImportFile),
             Ev::PassFile(f) => match std::fs::read(&f).ok().and_then(|b| crate::passwords::read(&b)) {
@@ -2528,12 +2680,34 @@ impl App {
                 }
                 paint = false;
             }
-            Ev::UrlBlur => self.hide_suggest(),
-            Ev::SuggestClick(y) => {
+            Ev::UrlBlur => {
+                self.hide_suggest();
+                // Left empty: show the address of the page again.
+                if self.edit_text().is_empty() {
+                    self.typed = false;
+                    self.shown_url.1 = "\0".into();
+                }
+            }
+            Ev::SuggestClick(x, y) => {
                 let i = (y / self.s(40)).max(0) as usize;
-                if let Some(b) = self.sugg.get(i) {
-                    let u = b.url.clone();
-                    self.navigate(&u);
+                let mut r = RECT::default();
+                let _ = unsafe { GetClientRect(self.popup, &mut r) };
+                if let Some(u) = self.sugg.get(i).map(|b| b.url.clone()) {
+                    if x < r.right - self.s(ui::DROP) {
+                        self.navigate(&u);
+                    } else if let Some(m) = self.marks.iter().position(|m| m.url == u) {
+                        self.hide_suggest();
+                        self.modals.push(Modal::AskMark(m));
+                    } else {
+                        self.history.retain(|v| v.url != u);
+                        self.history_dirty = true;
+                        self.save_all();
+                        // The words the user typed stay; only the list below them changes.
+                        self.unfill();
+                        self.sugg = suggest(&self.last_typed, &self.marks, &self.history, 7);
+                        self.sugg_sel = -1;
+                        self.show_suggest();
+                    }
                 }
             }
             Ev::DlAsk(a) => self.modals.push(Modal::SaveAs(Save::File(a))),
@@ -2723,6 +2897,7 @@ impl App {
         let i = self.index(id);
         let ctl = match r {
             Ok(c) if id == engine::POP_ID => return self.ext_view(c),
+            Ok(c) if id == engine::SIDE_ID => return self.panel_view(c),
             Ok(c) => c,
             Err(e) => {
                 if let Some(i) = i {
@@ -2735,6 +2910,7 @@ impl App {
             let _ = unsafe { ctl.Close() }; // the tab was closed while the engine was still being prepared
             return;
         };
+        let pend = std::mem::take(&mut self.pending_cookies);
         match View::new(ctl, env, id) {
             Ok(mut v) => {
                 let web = self.web_rect();
@@ -2748,6 +2924,9 @@ impl App {
                 let url = t.url.clone();
                 t.creating = false;
                 t.shown = false;
+                for c in &pend {
+                    v.add_cookie(c);
+                }
                 t.view = Some(v);
                 // Extensions are prepared before the first page loads.
                 if normal && (!std::mem::replace(&mut self.ext_synced, true) || self.has_stale()) {
@@ -2787,6 +2966,7 @@ impl App {
                     self.focus_url();
                 }
             }
+            Cmd::OpenFile => self.modals.push(Modal::OpenFile),
             Cmd::Burn => {
                 let i = self.add_tab("kiosy://home", "");
                 self.tabs[i].burn = Some(self.fuse());
@@ -2873,13 +3053,13 @@ impl App {
                 let t = &self.tabs[self.active];
                 if t.page == Page::Web && !self.private {
                     let b = Bookmark { url: t.url.clone(), title: t.label().into(), ..Default::default() };
-                    match self.marks.iter().position(|m| m.url == b.url) {
-                        Some(i) => {
-                            self.marks.remove(i);
-                        }
+                    let known = self.marks.iter().position(|m| m.url == b.url);
+                    self.modals.push(Modal::StarMenu(known.unwrap_or(self.marks.len())));
+                    match known {
+                        Some(_) => {}
                         None => {
-                            if let Some(bytes) = self.fav_bytes.get(host_of(&b.url)) {
-                                let _ = std::fs::write(store::icon_file(&self.dir, host_of(&b.url)), bytes);
+                            if let Some(bytes) = self.fav_bytes.get(logo_key(&b.url)) {
+                                let _ = std::fs::write(store::icon_file(&self.dir, logo_key(&b.url)), bytes);
                             }
                             self.marks.push(b);
                         }
@@ -3018,7 +3198,10 @@ impl App {
             }
         }
         if self.intro.is_none() && self.tabs[self.active].page != Page::Home || self.minimized {
-            self.wall = None; // the wallpaper bitmap is only kept while the start page is in use
+            // Drawing the wallpaper anew takes up to a second, so its bitmap stays for the next new tab.
+            if self.wall_used.elapsed() > Duration::from_secs(600) {
+                self.wall = None;
+            }
         }
         if self.intro.is_none() && self.tabs[self.active].page != Page::Settings || self.minimized {
             self.thumbs.clear();
@@ -3076,18 +3259,32 @@ impl App {
     /// Take bookmarks from a file, or bookmarks and history from another browser's profile folder.
     fn import(&mut self, file: &std::path::Path) {
         let (file, tmp) = (file.to_path_buf(), self.dir.join("impor-sementara"));
+        let cookie_tmp = self.dir.join("impor-cookie");
         self.ext_job(move || {
-            let (marks, visits) = if file.is_dir() {
-                crate::shell::profile(&file, &tmp)
+            let (marks, visits, cookies) = if file.is_dir() {
+                let (marks, visits) = crate::shell::profile(&file, &tmp);
+                (marks, visits, crate::cookies::from_profile(&file, &cookie_tmp))
             } else {
-                (std::fs::read(&file).ok().and_then(|b| crate::shell::read(&b)), vec![])
+                (std::fs::read(&file).ok().and_then(|b| crate::shell::read(&b)), vec![], vec![])
             };
-            Some(crate::crx::Msg::Imported(marks, visits))
+            Some(crate::crx::Msg::Imported(marks, visits, cookies))
         });
     }
 
-    pub(super) fn imported(&mut self, marks: Option<Vec<Bookmark>>, visits: Vec<Visit>) {
-        if marks.is_none() && visits.is_empty() {
+    pub(super) fn imported(&mut self, marks: Option<Vec<Bookmark>>, visits: Vec<Visit>, cookies: Vec<crate::cookies::Cookie>) {
+        // Carry over the signed-in sessions by adding the cookies to the shared cookie store. Any web view reaches it;
+        // with none open yet, they wait and enter the store as soon as the first web page opens.
+        let cookn = cookies.len();
+        if !cookies.is_empty() {
+            match self.tabs.iter().filter_map(|t| t.view.as_ref()).next() {
+                Some(view) => cookies.iter().for_each(|c| {
+                    view.add_cookie(c);
+                }),
+                None => self.pending_cookies.extend(cookies),
+            }
+        }
+        let readable = marks.is_some() || !visits.is_empty();
+        if !readable && cookn == 0 {
             self.modals.push(Modal::Msg(tr("Bookmark itu tidak bisa dibaca.").into()));
             return;
         }
@@ -3099,17 +3296,24 @@ impl App {
         self.save_marks();
         self.load_icons();
         let marks = self.marks.len() - before;
-        let mut msg = trf("{} bookmark ditambahkan. Yang sudah ada tidak digandakan.", &[&marks]);
-        if !visits.is_empty() && !self.private {
-            let n = self.history.len();
-            self.history = sync::merge_history(visits, &self.history);
-            self.history_dirty = true;
-            msg = trf("{} bookmark dan {} riwayat ditambahkan. Yang sudah ada tidak digandakan.", &[&marks, &self.history.len().saturating_sub(n)]);
+        let mut lines: Vec<String> = Vec::new();
+        if readable {
+            if !visits.is_empty() && !self.private {
+                let n = self.history.len();
+                self.history = sync::merge_history(visits, &self.history);
+                self.history_dirty = true;
+                lines.push(trf("{} bookmark dan {} riwayat ditambahkan. Yang sudah ada tidak digandakan.", &[&marks, &self.history.len().saturating_sub(n)]));
+            } else {
+                lines.push(trf("{} bookmark ditambahkan. Yang sudah ada tidak digandakan.", &[&marks]));
+            }
         }
-        if none {
-            msg = format!("{msg}\n\n{}", tr("Bookmark tidak ditemukan. Kalau di browser itu ada, ekspor ke berkas HTML dari sana, lalu pilih “Dari berkas HTML…”."));
+        if cookn > 0 {
+            lines.push(trf("{} cookie dipindahkan. Di sebagian situs kamu mungkin tetap perlu masuk lagi.", &[&cookn]));
         }
-        self.modals.push(Modal::Msg(msg));
+        if none && readable {
+            lines.push(tr("Bookmark tidak ditemukan. Kalau di browser itu ada, ekspor ke berkas HTML dari sana, lalu pilih “Dari berkas HTML…”.").into());
+        }
+        self.modals.push(Modal::Msg(lines.join("\n\n")));
     }
 
     fn use_image(&mut self, src: PathBuf) {
@@ -3149,11 +3353,20 @@ impl App {
         let side = self.side_w(r.right);
         // Widened side tabs push the page aside instead of narrowing it, so its content is not laid out again.
         let wide = self.side_grows() && self.side_open && side > 0;
-        let left = if wide { self.s(224) } else { side };
-        let content = rect(left, top, r.right - side, (r.bottom - top).max(0));
+        let left = if wide { self.b(224) } else { side };
+        let panel = self.panel_w(r.right - side);
+        let content = rect(left, top, r.right - side - panel, (r.bottom - top).max(0));
+        let place = rect(side_x(r.right - panel, panel, r.right), top, panel, (r.bottom - top).max(0));
+        if !self.minimized {
+            self.place_panel((panel > 0).then_some(place));
+        }
         let resized = content != self.content && !self.minimized;
         if resized {
             self.content = content;
+            self.sized = Instant::now();
+            if self.wall.is_some() {
+                unsafe { SetTimer(Some(self.hwnd), 6, WALL_MS as u32 + 40, None) };
+            }
         }
         let web = self.web_rect();
         let (active, min, intro) = (self.active, self.minimized, self.intro.is_some());
@@ -3170,10 +3383,10 @@ impl App {
             }
         }
         let o = self.omni_rect(r.right);
-        let h = self.s(19);
-        let reserve = self.s(34) + self.omni_icons();
+        let h = self.b(19);
+        let reserve = self.b(34) + self.omni_icons();
         let w = (o.right - o.left - reserve - self.offer_w).max(0);
-        let x = side_x(o.left + self.s(34), w, r.right);
+        let x = side_x(o.left + self.b(34), w, r.right);
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             let want = !self.bar_hidden();
@@ -3191,6 +3404,7 @@ impl App {
         let used = !self.seek.is_empty() || unsafe { GetFocus() } == self.seek_box;
         let want = self.seek_shown() && used && !min && !intro;
         let b = self.seek_rect();
+        let h = self.s(19);
         let w = (b.right - b.left - self.s(80)).max(0);
         let x = side_x(self.content.left + b.left + self.s(40), w, r.right);
         unsafe {
@@ -3273,7 +3487,7 @@ impl App {
         SETTING_TEXT.set(false);
     }
 
-    // ---- search on Madify's own pages, and the scroll bar ----
+    // ---- search on Kiosy's own pages, and the scroll bar ----
 
     pub(super) fn seek_shown(&self) -> bool {
         match self.tabs[self.active].page {
@@ -3414,7 +3628,8 @@ impl App {
             if from == to || !ok {
                 return false;
             }
-            let n = store::shift_mark(&mut self.marks, from, to, whole);
+            let dir = if row { self.open_dir().to_string() } else { String::new() };
+            let n = store::shift_mark(&mut self.marks, from, to, whole, &dir);
             self.pressed = Some(match p {
                 Hit::Mark(_) => Hit::Mark(n),
                 Hit::Folder(_) => Hit::Folder(n),
@@ -3431,6 +3646,28 @@ impl App {
     /// narrower and group names take room of their own.
     fn drag_tab(&mut self, id: u64, at: i32) -> bool {
         let side = self.set.side_tabs;
+        // Over the name of a group: the tab joins it.
+        let head = self.hits.iter().find_map(|(r, h)| match *h {
+            Hit::Group(g) if (if side { r.top..r.bottom } else { r.left..r.right }).contains(&at) => Some(g),
+            _ => None,
+        });
+        if let (Some(g), Some(from)) = (head, self.index(id)) {
+            if self.tabs[from].group == g || self.tabs[from].pinned {
+                return false;
+            }
+            let now = self.tabs[self.active].id;
+            let mut t = self.tabs.remove(from);
+            t.group = g;
+            let to = self.tabs.iter().position(|t| t.group == g).unwrap_or(from);
+            self.tabs.insert(to, t);
+            self.active = self.index(now).unwrap_or(0);
+            if let Some(info) = self.groups.get_mut(g as usize - 1) {
+                info.collapsed = false; // the tab in hand must stay in sight
+            }
+            self.dragged = true;
+            self.hits.clear();
+            return true;
+        }
         let spots: Vec<(i32, i32, u64)> = self.hits.iter().filter_map(|(r, h)| match *h {
             Hit::Tab(t) => Some(if side { (r.top, r.bottom, t) } else { (r.left, r.right, t) }),
             _ => None,
@@ -3444,7 +3681,10 @@ impl App {
             return false;
         }
         let now = self.tabs[self.active].id;
-        let t = self.tabs.remove(from);
+        let mut t = self.tabs.remove(from);
+        let near = |i: Option<usize>| i.and_then(|i| self.tabs.get(i)).map_or(0, |t| t.group);
+        let left = self.tabs.iter().any(|o| o.group == self.drag_group);
+        t.group = group_between(near(to.checked_sub(1)), near(Some(to)), self.drag_group, left);
         self.tabs.insert(to, t);
         self.active = self.index(now).unwrap_or(0);
         self.dragged = true;
@@ -3473,6 +3713,7 @@ impl App {
         match (button, h) {
             (0, Some(Hit::Tab(id))) => {
                 if let Some(i) = self.index(id) {
+                    self.drag_group = self.tabs[i].group;
                     if i != self.active {
                         self.activate(i);
                     }
@@ -3508,11 +3749,12 @@ impl App {
                 let m = self.index(id).is_some_and(|i| self.tabs[i].muted);
                 self.modals.push(Modal::TabMenu(id, m));
             }
+            (2, Some(Hit::Group(g))) => self.modals.push(Modal::GroupHead(g)),
             (2, Some(Hit::Mark(i))) => self.modals.push(Modal::MarkMenu(i)),
-            (2, Some(Hit::Folder(i))) => self.modals.push(Modal::FolderMenu(i)),
+            (2, Some(Hit::Folder(i))) => self.modals.push(Modal::FolderMenu(self.dir_at(i, ""))),
             (2, Some(Hit::Row(i) | Hit::RowDel(i))) if self.cur().page == Page::Bookmarks => match self.mark_rows().get(i) {
                 Some(Entry::Mark(i)) => self.modals.push(Modal::MarkMenu(*i)),
-                Some(Entry::Folder(i, _)) => self.modals.push(Modal::FolderMenu(*i)),
+                Some(Entry::Folder(i, _)) => self.modals.push(Modal::FolderMenu(self.dir_at(*i, self.open_dir()))),
                 _ => {}
             },
             (2, Some(Hit::Row(i) | Hit::RowDel(i))) => self.modals.push(Modal::RowMenu(i)),
@@ -3594,6 +3836,10 @@ impl App {
             Hit::Downloads => self.toggle_page(Page::Downloads),
             Hit::Upgrade => self.upgrade(),
             Hit::NoNews => self.news = None,
+            Hit::TrustCert => {
+                let url = self.cur().url.clone();
+                self.modals.push(Modal::AskCert(url));
+            }
             Hit::PickDns => self.handle(Ev::Section(ui::DNS_SEC)),
             Hit::Dl(i, what) => self.dl_act(i, what),
             Hit::Ext(i, what) => self.ext_act(i, what),
@@ -3622,7 +3868,7 @@ impl App {
                 }
                 Page::Bookmarks => match self.mark_rows().get(i) {
                     Some(Entry::Mark(i)) => self.handle(Ev::DelBookmark(*i)),
-                    Some(Entry::Folder(i, _)) => self.handle(Ev::FolderAsk(self.marks[*i].folder.clone())),
+                    Some(Entry::Folder(i, _)) => self.handle(Ev::FolderAsk(self.dir_at(*i, self.open_dir()))),
                     _ => {}
                 },
                 _ => {}
@@ -3661,7 +3907,12 @@ impl App {
 
     /// The open folder, or empty when nothing is left in it.
     pub(super) fn open_dir(&self) -> &str {
-        if self.marks.iter().any(|m| m.folder == self.mark_dir) { &self.mark_dir } else { "" }
+        if self.marks.iter().any(|m| store::inside(&m.folder, &self.mark_dir)) { &self.mark_dir } else { "" }
+    }
+
+    /// The folder that stands for bookmark `i` in the list of `dir`.
+    pub(super) fn dir_at(&self, i: usize, dir: &str) -> String {
+        self.marks.get(i).and_then(|m| store::child(&m.folder, dir)).unwrap_or_default().to_string()
     }
 
     pub(super) fn mark_rows(&self) -> Vec<Entry> {
@@ -3689,8 +3940,11 @@ impl App {
                 (v.title.clone(), v.url.clone(), when(v.time), true)
             }
             Page::Bookmarks => match marks[i] {
-                Entry::Up => (tr("Semua bookmark").into(), String::new(), String::new(), false),
-                Entry::Folder(i, n) => (self.marks[i].folder.clone(), String::new(), trf("{} bookmark", &[&n]), true),
+                Entry::Up => {
+                    let up = store::split_dir(self.open_dir()).0;
+                    (if up.is_empty() { tr("Semua bookmark") } else { up }.into(), String::new(), String::new(), false)
+                }
+                Entry::Folder(i, n) => (store::split_dir(&self.dir_at(i, self.open_dir())).1.into(), String::new(), trf("{} bookmark", &[&n]), true),
                 Entry::Mark(i) => {
                     // Results come from every folder, so each one tells where it is.
                     let place = if self.seek.trim().is_empty() { String::new() } else { self.marks[i].folder.clone() };
@@ -3715,14 +3969,26 @@ impl App {
                         let u = self.marks[*i].url.clone();
                         self.open_new(&u);
                     }
-                    Some(Entry::Folder(i, _)) => self.handle(Ev::MarkDir(self.marks[*i].folder.clone())),
-                    Some(Entry::Up) => self.handle(Ev::MarkDir(String::new())),
+                    Some(Entry::Folder(i, _)) => self.handle(Ev::MarkDir(self.dir_at(*i, self.open_dir()))),
+                    Some(Entry::Up) => self.handle(Ev::MarkDir(store::split_dir(self.open_dir()).0.into())),
                     None => {}
                 }
             }
             Page::Memory => self.entered_page(),
             _ => {}
         }
+    }
+}
+
+/// The group of a dragged tab between a tab of group `l` and one of group `r`; 0 = none. `own`: its group before the
+/// drag, and `others`: that group still has other tabs.
+fn group_between(l: u8, r: u8, own: u8, others: bool) -> u8 {
+    if l != 0 && l == r {
+        l
+    } else if own == 0 || l == own || r == own || !others {
+        own
+    } else {
+        0
     }
 }
 
@@ -3824,6 +4090,11 @@ fn run_modal(m: Modal) {
                 dispatch(Ev::PickedImage(p));
             }
         }
+        Modal::OpenFile => {
+            if let Some(p) = crate::pick_page(MAIN.get()) {
+                dispatch(Ev::Go(p.display().to_string()));
+            }
+        }
         Modal::ImportFile => {
             if let Some(p) = crate::pick_marks(MAIN.get()) {
                 dispatch(Ev::Import(p));
@@ -3894,5 +4165,15 @@ mod tests {
         assert!(Page::from_url("kiosy://pengaturan") == Page::Settings);
         assert!(Page::from_url("kiosy://ngawur") == Page::Home);
         assert_eq!(cr(0x112233).0, 0x332211);
+    }
+
+    #[test]
+    fn grup_tab_yang_digeser() {
+        assert_eq!(group_between(2, 2, 0, false), 2); // dropped inside a group
+        assert_eq!(group_between(2, 1, 0, false), 0); // between two groups
+        assert_eq!(group_between(0, 2, 2, true), 2); // still at the edge of its own
+        assert_eq!(group_between(0, 0, 2, true), 0); // dragged out
+        assert_eq!(group_between(0, 0, 2, false), 2); // the only tab of its group keeps it
+        assert_eq!(group_between(0, 0, 0, true), 0);
     }
 }

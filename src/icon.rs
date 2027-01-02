@@ -3,7 +3,7 @@
 
 use crate::engine::stream_bytes;
 use crate::google::http_max;
-use crate::store::{host_of, icon_file};
+use crate::store::{icon_file, logo_key};
 use std::path::Path;
 use std::time::Duration;
 use windows::Win32::Graphics::Imaging::*;
@@ -24,7 +24,7 @@ pub fn stale(dir: &Path, host: &str) -> bool {
 /// Fetch the logo of the site `url` and save it. `true` when there is a new logo.
 pub fn fetch(dir: &Path, url: &str) -> bool {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let file = icon_file(dir, host_of(url));
+    let file = icon_file(dir, logo_key(url));
     match find(url) {
         Some(png) => {
             let tmp = file.with_extension("baru");

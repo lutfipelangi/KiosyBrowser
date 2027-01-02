@@ -2,7 +2,7 @@
 use super::ui::*;
 use super::*;
 use crate::crx::{self, Info};
-use crate::engine::POP_ID;
+use crate::engine::{POP_ID, SIDE_ID};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 
 fn yes() -> bool {
@@ -46,6 +46,11 @@ pub struct ExtPop {
     top: i32,
 }
 
+/// What the shim adds to the address of a page that belongs in the side panel.
+const PANEL: &str = "#kiosy-panel";
+/// Height of the panel's title bar.
+const HEAD: i32 = 36;
+
 impl Drop for ExtPop {
     fn drop(&mut self) {
         self.view = None;
@@ -69,12 +74,18 @@ pub(super) const LOAD: u8 = 9;
 pub(super) const RELOAD: u8 = 10;
 
 impl App {
-    /// Bring the ad blocker in line with the settings, in the open tabs as well.
-    pub(super) fn switch_blocker(&self) {
+    /// Bring the ad blocker in line with the settings, in the open tabs as well. True when the engine is still taking
+    /// over new rules; `Ev::BlockReady` follows.
+    pub(super) fn switch_blocker(&self) -> bool {
         engine::ADBLOCK.set(self.set.adblock);
+        crate::blocker::set_scope(self.set.block_at, &self.set.block_sites);
+        let mut fresh = crate::blocker::refit();
+        let wait = fresh && self.tabs.iter().any(|t| t.view.is_some());
         for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
-            v.use_blocker(false);
+            v.clean_script();
+            v.use_blocker(std::mem::take(&mut fresh));
         }
+        wait
     }
 
     pub(super) fn load_exts(&mut self) {
@@ -185,8 +196,8 @@ impl App {
                 let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
                 continue;
             }
-            if let crx::Msg::Imported(marks, visits) = m {
-                self.imported(marks, visits);
+            if let crx::Msg::Imported(marks, visits, cookies) = m {
+                self.imported(marks, visits, cookies);
                 continue;
             }
             // While the window is minimized its dialog would appear off screen: wait until it is restored.
@@ -258,6 +269,7 @@ impl App {
                     e.gone = true;
                     e.icon = None;
                 }
+                self.drop_panel(&id);
                 self.save_exts();
                 self.sync_exts();
             }
@@ -278,6 +290,9 @@ impl App {
             ExtEv::Blur(h) => {
                 if self.ext_pop.as_ref().is_some_and(|p| p.hwnd.0 as isize == h) {
                     self.ext_pop = None;
+                }
+                if self.ext_side.as_ref().is_some_and(|p| p.1.hwnd.0 as isize == h) {
+                    self.ext_side = None;
                 }
             }
             ExtEv::Size(w, h) => self.size_ext(w, h),
@@ -388,6 +403,7 @@ impl App {
     fn fresh_ext(&mut self, id: &str) {
         let Some(i) = self.exts.iter().position(|e| e.id == id && !e.gone) else { return crx::discard(&self.dir, id) };
         self.ext_pop = None;
+        self.drop_panel(id);
         let folder = crx::folder(&self.dir, id);
         match crx::swap(&self.dir, id).map_err(|e| e.to_string()).and_then(|_| crx::read(&folder)) {
             Ok(info) => {
@@ -414,6 +430,7 @@ impl App {
     fn switch_ext(&mut self, i: usize) {
         self.exts[i].on ^= true;
         let (id, on, name) = (self.exts[i].id.clone(), self.exts[i].on, self.exts[i].info.name.clone());
+        self.drop_panel(&id);
         self.save_exts();
         self.sync_exts();
         if on && self.needs_restart(&id) {
@@ -438,8 +455,117 @@ impl App {
         self.grab != id && self.want_grab() == id
     }
 
+    fn drop_panel(&mut self, id: &str) {
+        if self.ext_side.as_ref().is_some_and(|p| p.0 == id) {
+            self.ext_side = None;
+        }
+    }
+
+    /// Show `url` in the panel when an extension opened it for that. False: it is an ordinary address.
+    pub(super) fn open_panel(&mut self, url: &str) -> bool {
+        if !url.ends_with(PANEL) {
+            return false;
+        }
+        let id = url.strip_prefix("chrome-extension://").and_then(|u| u.split('/').next()).unwrap_or_default();
+        let Some(env) = self.env.clone().filter(|_| self.exts.iter().any(|e| e.id == id && e.on && !e.gone)) else { return true };
+        if self.ext_side.as_ref().is_some_and(|p| p.1.url == url) {
+            return true;
+        }
+        self.ext_side = None;
+        unsafe {
+            let Ok(hwnd) = CreateWindowExW(WINDOW_EX_STYLE(0), crate::EXTWIN, None, WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, Some(self.hwnd), None, None, None) else { return true };
+            self.ext_side = Some((id.into(), ExtPop { hwnd, url: url.into(), view: None, edge: 0, top: 0 }));
+            if let Err(e) = engine::create_view(&env, hwnd, SIDE_ID, false) {
+                self.ext_side = None;
+                self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Halaman tidak bisa dibuka."))));
+            }
+        }
+        true
+    }
+
+    /// Width of the panel in a window `w` wide; 0 when there is none.
+    pub(super) fn panel_w(&self, w: i32) -> i32 {
+        if self.ext_side.is_some() && !self.full() && self.intro.is_none() { self.s(360).min(w / 2) } else { 0 }
+    }
+
+    /// Put the panel at `r`, or hide it.
+    pub(super) fn place_panel(&mut self, r: Option<RECT>) {
+        let head = self.s(HEAD);
+        let Some((_, p)) = &mut self.ext_side else { return };
+        unsafe {
+            let shown = IsWindowVisible(p.hwnd).as_bool();
+            if let Some(r) = r {
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                let mut old = RECT::default();
+                let _ = GetWindowRect(p.hwnd, &mut old);
+                let mut at = POINT { x: old.left, y: old.top };
+                let _ = ScreenToClient(self.hwnd, &mut at);
+                if !shown || (at.x, at.y, old.right - old.left, old.bottom - old.top) != (r.left, r.top, w, h) {
+                    let _ = SetWindowPos(p.hwnd, Some(HWND_TOP), r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    let _ = InvalidateRect(Some(p.hwnd), None, false);
+                    if let Some(v) = &p.view {
+                        v.bounds(rect(0, head, w, (h - head).max(0)));
+                    }
+                }
+            } else if shown {
+                let _ = ShowWindow(p.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    /// The panel's title bar: the extension's name and a close button.
+    pub fn paint_panel(&self, hwnd: HWND, dc: HDC) {
+        let Some((id, _)) = self.ext_side.as_ref().filter(|p| p.1.hwnd == hwnd) else { return };
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(hwnd, &mut r) };
+        let (k, h) = (self.col(), self.s(HEAD));
+        let buf = Surface::new(dc, r.right, h);
+        let c = Canvas::new(&buf);
+        c.fill(&rect(0, 0, r.right, h), k.bar);
+        c.fill(&rect(0, h - 1, r.right, 1), k.field);
+        let name = self.exts.iter().find(|e| e.id == *id).map_or("", |e| e.info.name.as_str());
+        c.text(name, &rect(self.s(12), 0, r.right - self.s(56), h), &self.fonts.semi, k.text, super::LEFT);
+        c.text("\u{E8BB}", &rect(r.right - self.s(HEAD), 0, self.s(HEAD), h), &self.fonts.icon, k.dim, super::CENTER);
+        buf.copy_to(dc, 0, 0);
+    }
+
+    /// A click on the title bar at (`x`, `y`) of the panel.
+    pub fn panel_click(&mut self, hwnd: HWND, x: i32, y: i32) {
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(hwnd, &mut r) };
+        if y < self.s(HEAD) && x >= r.right - self.s(HEAD) {
+            super::post(Ev::Ext(ExtEv::Blur(hwnd.0 as isize)));
+        }
+    }
+
+    pub(super) fn panel_view(&mut self, ctl: ICoreWebView2Controller) {
+        let head = self.s(HEAD);
+        let (Some((_, p)), Some(env)) = (&mut self.ext_side, &self.env) else {
+            let _ = unsafe { ctl.Close() };
+            return;
+        };
+        if let Ok(mut v) = View::new(ctl, env, SIDE_ID) {
+            let mut r = RECT::default();
+            let _ = unsafe { GetClientRect(p.hwnd, &mut r) };
+            v.bounds(rect(0, head, r.right, (r.bottom - head).max(0)));
+            v.paper(0xffffff);
+            v.show(true);
+            v.go(&p.url);
+            p.view = Some(v);
+        }
+    }
+
     fn open_ext(&mut self, id: &str) {
+        if self.ext_side.as_ref().is_some_and(|p| p.0 == id) {
+            self.ext_side = None; // a second click closes it
+            return;
+        }
         let Some(e) = self.exts.iter().find(|e| e.id == id && !e.gone) else { return };
+        if e.on && !e.info.click && e.info.popup.is_empty() && !e.info.panel.is_empty() {
+            let url = format!("chrome-extension://{id}/{}{PANEL}", e.info.panel);
+            self.open_panel(&url);
+            return;
+        }
         // No popup: this hidden page only passes the click on to the extension.
         let click = e.info.click;
         let page = if click { "Kiosy Browser-klik.html" } else if e.info.popup.is_empty() { &e.info.options } else { &e.info.popup };
@@ -515,7 +641,7 @@ impl App {
     /// Width of the extension cluster on the toolbar: the puzzle button plus one icon per pinned extension.
     pub(super) fn ext_w(&self) -> i32 {
         if self.tool(super::ui::EXTS) && self.live_exts().next().is_some() {
-            self.s(38) + self.ext_bar().len() as i32 * self.s(34)
+            self.b(38) + self.ext_bar().len() as i32 * self.b(34)
         } else {
             0
         }

@@ -18,6 +18,13 @@ pub const ENGINES: [(&str, &str); 5] = [
 pub struct Settings {
     pub engine: usize,
     pub adblock: bool,
+    /// Where ads are blocked (see `blocker::set_scope`), and the sites that choice is about.
+    pub block_at: u8,
+    pub block_sites: Vec<String>,
+    /// Sites that open although their certificate is not valid.
+    pub certs: Vec<String>,
+    /// Where the small video window was last: left, top, width, height.
+    pub pip_at: Option<[i32; 4]>,
     /// Seconds before an inactive tab is put to sleep.
     pub sleep_secs: u64,
     /// Minutes before a sleeping tab is dropped from memory entirely. 0 = never.
@@ -74,13 +81,13 @@ pub struct Settings {
     pub no_autoplay: bool,
     /// Shortcuts the user changed: a name from `keys::ACTS` and the new keys.
     pub keys: Vec<(String, u32)>,
-    /// Destination folder for downloads; empty = "Madify Downloads" inside the Windows Downloads folder.
+    /// Destination folder for downloads; empty = "Kiosy Downloads" inside the Windows Downloads folder.
     pub downloads: String,
     /// Ask where to save each file.
     pub ask_dl: bool,
     /// The web engine draws without the graphics card.
     pub no_gpu: bool,
-    /// Sites without a dark mode are darkened while Madify itself is dark.
+    /// Sites without a dark mode are darkened while Kiosy itself is dark.
     pub web_dark: bool,
     /// Menu icons use the theme color instead of one color each.
     pub plain_icons: bool,
@@ -94,7 +101,11 @@ pub struct Settings {
     pub search_own: String,
     /// The address box does not complete site names.
     pub no_complete: bool,
-    /// Size of Madify's own interface in percent; web pages have their own zoom.
+    /// No line under the tab in use.
+    pub no_line: bool,
+    /// The tab bar and toolbar keep their normal size whatever `scale` says.
+    pub bar_fixed: bool,
+    /// Size of Kiosy's own interface in percent; web pages have their own zoom.
     pub scale: u32,
 }
 
@@ -110,6 +121,10 @@ impl Default for Settings {
         Self {
             engine: 0,
             adblock: true,
+            block_at: 0,
+            block_sites: Vec::new(),
+            certs: Vec::new(),
+            pip_at: None,
             sleep_secs: 30,
             discard_min: 0,
             restore: true,
@@ -150,6 +165,8 @@ impl Default for Settings {
             searches: Vec::new(),
             search_own: String::new(),
             no_complete: false,
+            no_line: false,
+            bar_fixed: false,
             scale: 100,
         }
     }
@@ -217,7 +234,7 @@ pub struct Session {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place(pub i32, pub i32, pub i32, pub i32, pub bool);
 
-/// Package family name when Madify was installed from the Microsoft Store (MSIX), otherwise None.
+/// Package family name when Kiosy was installed from the Microsoft Store (MSIX), otherwise None.
 pub fn package() -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128u32);
     let r = unsafe {
@@ -228,15 +245,15 @@ pub fn package() -> Option<String> {
 
 /// The base data folder (the main profile). Named profiles are nested under `profiles/`.
 fn base_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("MADIFY_DATA") {
+    if let Some(d) = std::env::var_os("KIOSY_DATA") {
         return d.into();
     }
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()));
-    // Store package: Windows does not redirect LocalState, so Madify and WebView2 see the same files.
+    // Store package: Windows does not redirect LocalState, so Kiosy and WebView2 see the same files.
     if let Some(p) = package() {
         return local.join("Packages").join(p).join("LocalState");
     }
-    // Portable mode: a "data" folder next to madify.exe.
+    // Portable mode: a "data" folder next to kiosy.exe.
     if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
         if d.is_dir() {
             return d;
@@ -474,6 +491,13 @@ pub fn host_of(url: &str) -> &str {
     host.split(':').next().unwrap_or("")
 }
 
+/// Host with its port. Logos are kept under this name: two servers on one computer differ only in the port.
+pub fn logo_key(url: &str) -> &str {
+    let rest = url.split_once("://").map_or("", |x| x.1);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    auth.rsplit_once('@').map_or(auth, |x| x.1)
+}
+
 /// Site name from user input or a page address, without `www.`. None when it is not a site name.
 pub fn site_of(text: &str) -> Option<String> {
     let t = text.trim().to_lowercase();
@@ -561,22 +585,71 @@ pub enum Entry {
     Mark(usize),
 }
 
+/// Between a folder and the folder inside it, in `Bookmark::folder`.
+const DEEPER: &str = " / ";
+
+/// Whether `folder` is `dir` or somewhere inside it. Everything is inside the top level.
+pub fn inside(folder: &str, dir: &str) -> bool {
+    dir.is_empty() || folder.strip_prefix(dir).is_some_and(|rest| rest.is_empty() || rest.starts_with(DEEPER))
+}
+
+/// The folder directly in `dir` that `folder` is, or is inside of. None when `folder` is not deeper than `dir`.
+pub fn child<'a>(folder: &'a str, dir: &str) -> Option<&'a str> {
+    if !inside(folder, dir) || folder == dir {
+        return None;
+    }
+    let from = if dir.is_empty() { 0 } else { dir.len() + DEEPER.len() };
+    Some(folder[from..].find(DEEPER).map_or(folder, |n| &folder[..from + n]))
+}
+
+/// The folder around `dir` and the name of `dir` itself.
+pub fn split_dir(dir: &str) -> (&str, &str) {
+    dir.rsplit_once(DEEPER).unwrap_or(("", dir))
+}
+
+/// `name` as a folder inside `dir`.
+pub fn join_dir(dir: &str, name: &str) -> String {
+    if dir.is_empty() || name.is_empty() { format!("{dir}{name}") } else { format!("{dir}{DEEPER}{name}") }
+}
+
+/// Rename a folder, or move it: everything in `old` goes to `new`, folders inside it included.
+pub fn rename_dir(marks: &mut [Bookmark], old: &str, new: &str) {
+    for m in marks.iter_mut().filter(|m| inside(&m.folder, old)) {
+        let rest = m.folder[old.len()..].trim_start_matches(DEEPER).to_string();
+        m.folder = join_dir(new, &rest);
+    }
+}
+
+/// Every folder, those that only hold other folders too, sorted by name.
+pub fn all_dirs(marks: &[Bookmark]) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for m in marks {
+        let mut at = m.folder.as_str();
+        while !at.is_empty() && out.insert(at.to_string()) {
+            at = split_dir(at).0;
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// The content of folder `dir`, or the top level when empty: a folder appears where its first bookmark is.
 pub fn entries(marks: &[Bookmark], dir: &str) -> Vec<Entry> {
     let mut out = Vec::new();
     if !dir.is_empty() {
         out.push(Entry::Up);
-        out.extend((0..marks.len()).filter(|i| marks[*i].folder == dir).map(Entry::Mark));
-        return out;
     }
     let mut at: std::collections::HashMap<&str, usize> = Default::default();
     for (i, m) in marks.iter().enumerate() {
-        if m.folder.is_empty() {
-            out.push(Entry::Mark(i));
-        } else if let Some(Entry::Folder(_, n)) = at.get(m.folder.as_str()).and_then(|k| out.get_mut(*k)) {
+        let Some(f) = child(&m.folder, dir) else {
+            if m.folder == dir {
+                out.push(Entry::Mark(i));
+            }
+            continue;
+        };
+        if let Some(Entry::Folder(_, n)) = at.get(f).and_then(|k| out.get_mut(*k)) {
             *n += 1;
         } else {
-            at.insert(&m.folder, out.len());
+            at.insert(f, out.len());
             out.push(Entry::Folder(i, 1));
         }
     }
@@ -603,9 +676,9 @@ pub fn move_mark(marks: &mut Vec<Bookmark>, i: usize, to: String) {
     marks.insert(at, m);
 }
 
-/// Drag bookmark `from` to the place of bookmark `to`; `whole`: its whole folder moves along. Returns the new
-/// position.
-pub fn shift_mark(marks: &mut Vec<Bookmark>, from: usize, to: usize, whole: bool) -> usize {
+/// Drag bookmark `from` to the place of bookmark `to`; `whole`: its whole folder, the one seen from `dir`, moves
+/// along. Returns the new position.
+pub fn shift_mark(marks: &mut Vec<Bookmark>, from: usize, to: usize, whole: bool, dir: &str) -> usize {
     let folder = marks[from].folder.clone();
     if !whole && !folder.is_empty() {
         // Inside a folder: its content trades places, the folder itself stays put.
@@ -619,7 +692,8 @@ pub fn shift_mark(marks: &mut Vec<Bookmark>, from: usize, to: usize, whole: bool
         }
         return to;
     }
-    let mine = |i: usize, m: &Bookmark| if whole { m.folder == folder } else { i == from };
+    let Some(folder) = (if whole { child(&folder, dir).map(String::from) } else { Some(folder) }) else { return from };
+    let mine = |i: usize, m: &Bookmark| if whole { inside(&m.folder, &folder) } else { i == from };
     if mine(to, &marks[to]) {
         return from;
     }
@@ -627,7 +701,7 @@ pub fn shift_mark(marks: &mut Vec<Bookmark>, from: usize, to: usize, whole: bool
     let at = before + (to > from) as usize;
     let (mut block, mut rest) = (Vec::new(), Vec::new());
     for (i, m) in std::mem::take(marks).into_iter().enumerate() {
-        if if whole { m.folder == folder } else { i == from } { block.push(m) } else { rest.push(m) }
+        if if whole { inside(&m.folder, &folder) } else { i == from } { block.push(m) } else { rest.push(m) }
     }
     rest.splice(at..at, block);
     *marks = rest;
@@ -702,7 +776,7 @@ mod tests {
         }).collect::<Vec<_>>();
         let geser = |t: &str, a, b, whole| {
             let mut m = buat(t);
-            let at = shift_mark(&mut m, a, b, whole);
+            let at = shift_mark(&mut m, a, b, whole, "");
             (m.iter().map(|m| m.title.as_str()).collect::<Vec<_>>().join(""), at)
         };
         assert_eq!(geser("a b c d", 0, 2, false), ("bcad".into(), 2));
@@ -755,12 +829,41 @@ mod tests {
     }
 
     #[test]
+    fn folder_dalam_folder() {
+        let b = |u: &str, f: &str| Bookmark { url: u.into(), title: u.into(), folder: f.into() };
+        let mut m = vec![b("1", "A / B"), b("2", "A"), b("3", "AB"), b("4", "A / B / C"), b("5", "")];
+        assert_eq!(entries(&m, ""), [Entry::Folder(0, 3), Entry::Folder(2, 1), Entry::Mark(4)]);
+        assert_eq!(entries(&m, "A"), [Entry::Up, Entry::Folder(0, 2), Entry::Mark(1)]);
+        assert_eq!(entries(&m, "A / B"), [Entry::Up, Entry::Mark(0), Entry::Folder(3, 1)]);
+        assert_eq!(all_dirs(&m), ["A", "A / B", "A / B / C", "AB"]);
+        assert_eq!((split_dir("A / B / C"), split_dir("A")), (("A / B", "C"), ("", "A")));
+        assert_eq!((child("A / B / C", "A"), child("AB", "A"), child("A", "A"), child("", "")), (Some("A / B"), None, None, None));
+        assert!(inside("A / B", "A") && !inside("AB", "A") && inside("AB", ""));
+        rename_dir(&mut m, "A / B", "A / X");
+        assert_eq!(m.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["A / X", "A", "AB", "A / X / C", ""]);
+        rename_dir(&mut m, "A", "");
+        assert_eq!(m.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["X", "", "AB", "X / C", ""]);
+        // A whole folder moves together with the folders inside it.
+        assert_eq!(shift_mark(&mut m, 0, 4, true, ""), 3);
+        assert_eq!(m.iter().map(|m| m.url.as_str()).collect::<String>(), "23514");
+    }
+
+    #[test]
     fn alamat_dns() {
         assert_eq!(doh_url(" 1.1.1.1 ").as_deref(), Some("https://1.1.1.1/dns-query"));
         assert_eq!(doh_url("https://dns.nextdns.io/abc12").as_deref(), Some("https://dns.nextdns.io/abc12"));
         assert_eq!(doh_url("http://dns.google/dns-query"), None);
         assert_eq!(doh_url("https://"), None);
         assert_eq!(doh_url("bukan alamat"), None);
+    }
+
+    #[test]
+    fn logo_per_port() {
+        assert_eq!(logo_key("http://localhost:3000/a?b=http://x:1/"), "localhost:3000");
+        assert_eq!(logo_key("https://user:pass@example.com/"), "example.com");
+        assert_eq!(logo_key("https://example.com"), host_of("https://example.com"));
+        let dir = std::env::temp_dir();
+        assert_ne!(icon_file(&dir, "localhost:3000"), icon_file(&dir, "localhost:5173"));
     }
 
     #[test]
@@ -771,7 +874,7 @@ mod tests {
         assert_eq!(resolve("192.168.1.1", G), "http://192.168.1.1");
         assert_eq!(resolve("tokopedia.com/cari?q=a", G), "https://tokopedia.com/cari?q=a");
         assert_eq!(resolve("C:\\a b\\x.html", G), "file:///C:/a%20b/x.html");
-        assert_eq!(dotcom(" Madify ").as_deref(), Some("https://www.madify.com"));
+        assert_eq!(dotcom(" Kiosy ").as_deref(), Some("https://www.kiosy.com"));
         assert!(dotcom("dua kata").is_none() && dotcom("situs.id").is_none() && dotcom("").is_none());
         assert_eq!(search("situs.com & b", G), "https://www.google.com/search?q=situs.com+%26+b");
         assert_eq!(resolve("harga beras", G), "https://www.google.com/search?q=harga+beras");
@@ -842,7 +945,7 @@ mod tests {
 
     #[test]
     fn simpan_muat_dan_berkas_rusak() {
-        let d = std::env::temp_dir().join(format!("madify-uji-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("kiosy-uji-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let s = Settings { engine: 2, ..Default::default() };
         assert!(save(&d, "a.json", &s) && save(&d, "a.json", &s));

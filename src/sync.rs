@@ -203,11 +203,13 @@ impl App {
         keys::set(&set.keys);
         self.turn_around();
         engine::set_translate_cfg(&set.tr_lang, set.tr_quick);
+        // These belong to this computer: a risk taken here is not taken elsewhere, and screens differ.
+        (set.certs, set.pip_at) = (std::mem::take(&mut self.set.certs), self.set.pip_at);
         self.tog = ui::toggles(&set).map(|b| b as u8 as f32);
         self.set = set;
         self.switch_blocker();
         self.sync_still();
-        self.set_edit_font();
+        self.rescale();
         self.apply_mode();
     }
 }

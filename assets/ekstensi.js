@@ -3,23 +3,23 @@
 (() => {
   if (self.location.protocol !== 'chrome-extension:') return;
   const c = globalThis.chrome;
-  if (!c?.runtime?.getManifest || c.runtime.__madify) return;
-  try { Object.defineProperty(c.runtime, '__madify', { value: true }); } catch { return; }
-  const KLIK = c.runtime.getURL('madify-klik.html');
+  if (!c?.runtime?.getManifest || c.runtime.__kiosy) return;
+  try { Object.defineProperty(c.runtime, '__kiosy', { value: true }); } catch { return; }
+  const KLIK = c.runtime.getURL('kiosy-klik.html');
 
   // Halaman pembawa pesan "ikon diklik" untuk ekstensi tanpa popup. Isi kosongnya supaya
   // pendengar milik ekstensi yang memeriksa method/type/action tidak tersandung.
   if (self.document && self.location.href === KLIK) {
-    c.runtime.sendMessage({ madify: 'klik', method: '', type: '', action: '' }).catch(() => {}).finally(() => self.close());
+    c.runtime.sendMessage({ kiosy: 'klik', method: '', type: '', action: '' }).catch(() => {}).finally(() => self.close());
     return;
   }
   // Pengganti chrome.userScripts, yang tidak tersedia di WebView2. Berkas didaftarkan sebagai skrip konten
-  // biasa; teks disimpan di sini dan diambil `madify-kode.js` di tiap halaman. Lihat `madify-skrip.js`.
+  // biasa; teks disimpan di sini dan diambil `kiosy-kode.js` di tiap halaman. Lihat `kiosy-skrip.js`.
   const S = c.scripting;
   if (c.runtime.getManifest().permissions?.includes('userScripts') && S?.registerContentScripts && !c.userScripts) {
-    const PRE = 'madify-us:', KODE = 'madify-kode', RUN = 'madify-skrip.js', BOX = 'https://madify.invalid/us';
-    const box = async () => (await caches.open('madify')).match(BOX).then(r => (r ? r.json() : [])).catch(() => []);
-    const save = async l => (await caches.open('madify')).put(BOX, new Response(JSON.stringify(l)));
+    const PRE = 'kiosy-us:', KODE = 'kiosy-kode', RUN = 'kiosy-skrip.js', BOX = 'https://kiosy.invalid/us';
+    const box = async () => (await caches.open('kiosy')).match(BOX).then(r => (r ? r.json() : [])).catch(() => []);
+    const save = async l => (await caches.open('kiosy')).put(BOX, new Response(JSON.stringify(l)));
     let lock = Promise.resolve();
     const turn = f => (lock = lock.catch(() => {}).then(f));
     const isFile = s => s.js.every(j => j.file);
@@ -45,7 +45,7 @@
     // Samakan daftar di mesin web dengan daftar kita.
     const sync = async (l, renew = []) => {
       const have = await ours(), want = l.filter(isFile).map(native);
-      if (l.some(s => !isFile(s))) want.push({ id: KODE, js: [RUN, 'madify-kode.js'], matches: ['<all_urls>'], allFrames: true, runAt: 'document_start', persistAcrossSessions: true });
+      if (l.some(s => !isFile(s))) want.push({ id: KODE, js: [RUN, 'kiosy-kode.js'], matches: ['<all_urls>'], allFrames: true, runAt: 'document_start', persistAcrossSessions: true });
       const drop = have.filter(id => !want.some(w => w.id === id) || renew.includes(id));
       if (drop.length) await S.unregisterContentScripts({ ids: drop });
       const add = want.filter(w => !have.includes(w.id) || drop.includes(w.id));
@@ -81,9 +81,9 @@
     } catch {}
     if (!self.document) {
       c.runtime.onConnect.addListener(p => {
-        if (p.name !== 'madify-skrip' || !p.sender?.url) return;
+        if (p.name !== 'kiosy-skrip' || !p.sender?.url) return;
         const { url, frameId } = p.sender;
-        turn(box).then(l => p.postMessage({ madifySkrip: l.filter(s => !isFile(s) && hits(s, url, frameId === 0))
+        turn(box).then(l => p.postMessage({ kiosySkrip: l.filter(s => !isFile(s) && hits(s, url, frameId === 0))
           .map(s => ({ runAt: s.runAt || 'document_idle', main: s.world === 'MAIN', code: s.js.map(j => j.code || '') })) })).catch(() => {});
       });
     }
@@ -93,7 +93,20 @@
   if (!T?.query) return;
   const m = c.runtime.getManifest(), base = u => (u || '').split(/[?#]/)[0];
   const POP = m.action?.default_popup ? base(c.runtime.getURL(m.action.default_popup)) : '';
-  const ours = t => { const u = base(t.url || t.pendingUrl); return u !== '' && (u === POP || u === KLIK); };
+  const PANEL = m.side_panel?.default_path ? c.runtime.getURL(m.side_panel.default_path) : '';
+  // The panel page can be another one than in the manifest. Kiosy opens it with a mark, which is taken off again
+  // before the page sees it; the name of the window stays, also when the page moves on.
+  const MARK = '#kiosy-panel';
+  if (self.document && self.location.hash === MARK) {
+    self.name = MARK;
+    history.replaceState(null, '', self.location.pathname + self.location.search);
+  }
+  const side = !!self.document && self.name === MARK;
+  let panel = PANEL;
+  const ours = t => {
+    const full = t.url || t.pendingUrl || '', u = base(full);
+    return u !== '' && (u === POP || u === KLIK || u === base(PANEL) || u === base(panel) || full.endsWith(MARK) || side && u === base(self.location.href));
+  };
   const raw = {};
   for (const n of ['query', 'get', 'getCurrent', 'create', 'update', 'reload', 'goBack', 'goForward', 'captureVisibleTab']) raw[n] = T[n]?.bind(T);
   for (const n of ['get', 'getCurrent', 'getLastFocused', 'getAll', 'create']) raw['w' + n] = W?.[n]?.bind(W);
@@ -196,6 +209,39 @@
     return {};
   };
   put(T, 'create', async (o = {}) => { const { r, t } = await born(() => raw.create(o)); return r || norm(t, t); });
+
+  // WebView2 has no side panel. Kiosy shows one itself when a page with this mark is opened.
+  let auto = false;
+  const openPanel = async () => { if (panel) await raw.create({ url: panel + MARK }); };
+  if (m.side_panel || (m.permissions || []).includes('sidePanel')) {
+    const api = {
+      open: openPanel,
+      setOptions: async o => { if (typeof o?.path === 'string') panel = o.path ? c.runtime.getURL(o.path) : ''; },
+      getOptions: async () => ({ enabled: true, path: panel.replace(c.runtime.getURL(''), '') }),
+      setPanelBehavior: async o => { auto = !!o?.openPanelOnActionClick; },
+      getPanelBehavior: async () => ({ openPanelOnActionClick: auto }),
+    };
+    try {
+      if (!c.sidePanel) Object.defineProperty(c, 'sidePanel', { value: {}, configurable: true });
+      for (const n in api) {
+        const f = (...a) => {
+          const cb = typeof a[a.length - 1] === 'function' ? a.pop() : null;
+          const p = api[n](...a);
+          if (!cb) return p;
+          p.then(v => cb(v), () => cb());
+        };
+        Object.defineProperty(c.sidePanel, n, { value: f, configurable: true, writable: true });
+      }
+    } catch {}
+  }
+  if (!self.document) {
+    c.runtime.onMessage.addListener((x, from) => {
+      if (x?.kiosy !== 'klik' || base(from.url) !== KLIK) return;
+      const click = c.action?.onClicked;
+      if (panel && (auto || !click?.hasListeners?.())) { openPanel(); return; }
+      active().then(a => { if (a) click?.dispatch?.(norm(a, a)); });
+    });
+  }
   if (!W) return;
   const win = async (o, a) => {
     a = a || await active();
@@ -207,11 +253,4 @@
   put(W, 'getAll', async o => [await win(o)]);
   put(W, 'get', async (id, o) => { await raw.wget(id); return win(o); });
   put(W, 'create', async (o = {}) => { const { r, t } = await born(() => raw.wcreate(o)); return r || (t && { ...(await win(null, t)), tabs: [norm(t, t)] }); });
-
-  if (!self.document) {
-    c.runtime.onMessage.addListener((x, from) => {
-      if (x?.madify !== 'klik' || base(from.url) !== KLIK) return;
-      active().then(a => { if (a) c.action?.onClicked?.dispatch?.(norm(a, a)); });
-    });
-  }
 })();

@@ -23,7 +23,7 @@ fn unduh_dan_cocokkan_sidik() {
     let json = |sha: &str, host: &str| {
         format!(r#"{{"tag_name":"v9.1.0","assets":[{{"name":"Kiosy Browser-Setup.exe","browser_download_url":"{host}setup","digest":"sha256:{sha}"}}]}}"#)
     };
-    let pages = [json(&good, &base), json(&"0".repeat(64), &base), json(&good, "http://lain.test/")];
+    let pages = [json(&good, &base), json(&"0".repeat(64), &base), json(&good, "http://lain.test/"), json("abc", &base), json(&good, &format!("{base}../lain/"))];
     std::thread::spawn(move || {
         for c in srv.incoming() {
             let mut c = c.unwrap();
@@ -42,9 +42,12 @@ fn unduh_dan_cocokkan_sidik() {
     assert_eq!(n.version, "9.1.0");
     let f = fetch(&n, &dir).unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), b"ISI INSTALLER");
+    assert!(!dir.join("Kiosy-Setup.exe.part").exists());
     std::fs::remove_file(&f).unwrap();
     assert!(fetch(&check(&format!("{base}1"), &base).unwrap(), &dir).is_err());
     assert!(!f.exists());
     assert!(check(&format!("{base}2"), &base).is_none());
+    assert!(check(&format!("{base}3"), &base).is_none());
+    assert!(check(&format!("{base}4"), &base).is_none());
     let _ = std::fs::remove_dir(&dir);
 }

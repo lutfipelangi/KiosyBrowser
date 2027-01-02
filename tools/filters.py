@@ -1,11 +1,11 @@
-"""Turns EasyList and EasyPrivacy into the ad blocker package embedded in Madify.
+"""Turns EasyList and EasyPrivacy into the ad blocker package embedded in Kiosy.
 
     python tools/filters.py easylist.txt easyprivacy.txt assets/blocker.zip
 
 Rules of our own are in tools/extra.txt.
 
 The package holds a Manifest V3 extension without any script. Its rules are matched inside the web engine, so requests
-never pass through Madify. Two extra files are read by Madify itself:
+never pass through Kiosy. Two extra files are read by Kiosy itself:
   sites.txt   element hiding rules for one site, `domain<TAB>selectors to hide<TAB>selectors to show again`
   popups.txt  hosts of pop-ups and scam pages, never opened from another site
   hosts.txt   all ad hosts, not opened from another site unless the user clicked
@@ -151,7 +151,7 @@ def main(easylist, easyprivacy, out):
     # One rule per selector: a selector the engine does not know must not take others down with it.
     css = "".join(s + "{display:none!important}\n" for s in dict.fromkeys(generic))
     manifest = {
-        "manifest_version": 3, "name": "Madify ad blocker", "version": version, "key": KEY,
+        "manifest_version": 3, "name": "Kiosy ad blocker", "version": version, "key": KEY,
         "description": "EasyList and EasyPrivacy, (c) The EasyList authors, https://easylist.to/, CC BY-SA 3.0",
         "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"],
         "declarative_net_request": {"rule_resources": [{"id": "ads", "enabled": True, "path": "ads.json"}]},
@@ -164,7 +164,7 @@ def main(easylist, easyprivacy, out):
         "sites.txt": sites, "hosts.txt": "".join(h + "\n" for h in sorted(hosts)),
         "popups.txt": "".join(h + "\n" for h in sorted(popups)),
         "LICENSE.txt": "Made from EasyList and EasyPrivacy, (c) The EasyList authors, https://easylist.to/\n"
-                       "Converted to another format by tools/filters.py of Madify.\n"
+                       "Converted to another format by tools/filters.py of Kiosy.\n"
                        "Licensed under Creative Commons Attribution-ShareAlike 3.0: https://creativecommons.org/licenses/by-sa/3.0/\n",
     }
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:

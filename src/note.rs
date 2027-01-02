@@ -1,4 +1,4 @@
-//! Notifications from websites and from Madify, shown by Windows itself: in the corner of the screen and in the
+//! Notifications from websites and from Kiosy, shown by Windows itself: in the corner of the screen and in the
 //! notification center.
 use crate::app::{Ev, WM_NOTE};
 use crate::engine;
@@ -13,8 +13,8 @@ use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_S
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::UI::Notifications::{NotificationSetting, ToastDismissalReason, ToastDismissedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
 
-/// The name Windows knows Madify by. The uninstaller removes its registry key.
-const APP: &str = "Madriztra.Madify";
+/// The name Windows knows Kiosy by. The uninstaller removes its registry key.
+const APP: &str = "Madriztra.Kiosy";
 /// Older ones stay on the screen, but clicking them no longer opens their tab.
 const KEEP: usize = 60;
 
@@ -37,7 +37,7 @@ pub enum From {
     Page(u64, ICoreWebView2Notification),
     /// The background worker of a site, with the notification's number there.
     Worker(u64, engine::Worker, String),
-    /// Madify itself, about a downloaded file or anything else.
+    /// Kiosy itself, about a downloaded file or anything else.
     Own(Option<PathBuf>),
 }
 
@@ -68,7 +68,7 @@ enum Fate {
 pub enum Goal {
     Tab(u64),
     File(PathBuf),
-    Madify,
+    Kiosy,
 }
 
 /// What is to be shown.
@@ -100,7 +100,7 @@ fn windows(dir: &Path) -> Result<ToastNotifier> {
     Ok(w)
 }
 
-/// The user or the administrator turned notifications off in Windows, for Madify or for every program.
+/// The user or the administrator turned notifications off in Windows, for Kiosy or for every program.
 pub fn off(dir: &Path) -> bool {
     windows(dir).and_then(|w| w.Setting()).is_ok_and(|s| s != NotificationSetting::Enabled)
 }
@@ -202,11 +202,11 @@ pub fn answer(n: usize, clicked: bool) -> Option<Goal> {
     clicked.then_some(match o.from {
         From::Page(t, _) | From::Worker(t, ..) => Goal::Tab(t),
         From::Own(Some(f)) => Goal::File(f),
-        From::Own(None) => Goal::Madify,
+        From::Own(None) => Goal::Kiosy,
     })
 }
 
-/// Without Madify a click would do nothing, so nothing stays behind in the notification center.
+/// Without Kiosy a click would do nothing, so nothing stays behind in the notification center.
 pub fn clear() {
     close(|_| true);
 }

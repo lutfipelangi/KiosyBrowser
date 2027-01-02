@@ -2,11 +2,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-use windows::core::{w, Interface, Result as Win, HSTRING, PCWSTR};
+use windows::core::{w, Interface, Result as Win, BOOL, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::{FindResourceW, LoadResource, LockResource, SizeofResource};
+use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
 
 const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kiosy Browser");
 
@@ -98,17 +102,70 @@ fn set_num(name: PCWSTR, v: u32) {
     let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_DWORD.0, Some(&v as *const u32 as _), 4) };
 }
 
+/// How long a Kiosy that has no window left may take to end by itself.
+const GRACE: Duration = Duration::from_secs(10);
+
 /// Wait until the exe is no longer in use. A file that does not exist counts as free.
+/// Kiosy 1.2.3 can hang for good after its window has closed. It saves everything before that, so a Kiosy
+/// without a window is ended when it does not finish by itself. One that still has a window is never touched.
 fn free(exe: &Path, wait: Duration) -> bool {
-    let end = Instant::now() + wait;
+    let start = Instant::now();
     loop {
         if !exe.exists() || std::fs::OpenOptions::new().write(true).open(exe).is_ok() {
             return true;
         }
-        if Instant::now() > end {
+        let (stuck, t) = (windowless(exe), start.elapsed());
+        if t > GRACE {
+            stuck.iter().for_each(|id| end(*id));
+        }
+        if t > wait && (stuck.is_empty() || t > GRACE + Duration::from_secs(5)) {
             return false;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Processes that run this exe, or none at all when one of them still has a window.
+fn windowless(exe: &Path) -> Vec<u32> {
+    let Ok(want) = exe.canonicalize() else { return vec![] };
+    let mut ids = vec![0u32; 4096];
+    let mut n = 0;
+    if unsafe { EnumProcesses(ids.as_mut_ptr(), ids.len() as u32 * 4, &mut n) }.is_err() {
+        return vec![];
+    }
+    ids.truncate(n as usize / 4);
+    ids.retain(|id| path_of(*id).and_then(|p| p.canonicalize().ok()).is_some_and(|p| p == want));
+    let mut open: Vec<u32> = vec![];
+    let _ = unsafe { EnumWindows(Some(owner), LPARAM(&mut open as *mut _ as isize)) };
+    if ids.iter().any(|id| open.contains(id)) {
+        return vec![];
+    }
+    ids
+}
+
+unsafe extern "system" fn owner(hwnd: HWND, list: LPARAM) -> BOOL {
+    let mut id = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut id));
+    (*(list.0 as *mut Vec<u32>)).push(id);
+    true.into()
+}
+
+fn path_of(id: u32) -> Option<PathBuf> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let (mut b, mut n) = ([0u16; 1024], 1024u32);
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(h);
+        r.ok().map(|_| String::from_utf16_lossy(&b[..n as usize]).into())
+    }
+}
+
+fn end(id: u32) {
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, id) {
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
     }
 }
 
@@ -220,10 +277,10 @@ pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String>
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, KEY) };
     // The browser registration Kiosy Browser creates when the user makes it the default.
     unsafe {
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\MadifyHTML"));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\AppUserModelId\\Madriztra.Madify"));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Madify"));
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Madify"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\KiosyHTML"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\AppUserModelId\\Madriztra.Kiosy"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Kiosy"));
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Kiosy"));
     }
     step(0.7);
     if with_data && data().exists() {

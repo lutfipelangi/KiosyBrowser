@@ -187,7 +187,7 @@ impl App {
         let all = rect(0, 0, w, h);
         c.fill(&all, 0x120a1c);
         if let Some((_, sf)) = &self.wall {
-            if sf.w == w && sf.h == h { sf.copy_to(buf.dc, 0, 0) } else { sf.stretch_to(buf.dc, 0, 0, w, h) }
+            if sf.w == w && sf.h == h { sf.copy_to(buf.dc, 0, 0) } else { sf.cover_to(buf.dc, 0, 0, w, h) }
         }
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;

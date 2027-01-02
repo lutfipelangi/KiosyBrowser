@@ -19,6 +19,8 @@ pub struct Info {
     /// The page that replaces the new tab.
     pub newtab: String,
     pub icon: Option<PathBuf>,
+    /// The page for the panel beside the website.
+    pub panel: String,
     /// Has a button without a page: the click is passed on to the extension.
     pub click: bool,
     /// What this extension can do, in the user's language.
@@ -40,7 +42,7 @@ pub enum Msg {
     /// The old web engine has stopped; the new one may start.
     EngineOff,
     /// Bookmarks (None: unreadable) and history from another browser.
-    Imported(Option<Vec<crate::store::Bookmark>>, Vec<crate::store::Visit>),
+    Imported(Option<Vec<crate::store::Bookmark>>, Vec<crate::store::Visit>, Vec<crate::cookies::Cookie>),
     /// The logo of a site (host name) was just saved.
     Icon(String),
     Ready(String, Info),
@@ -276,6 +278,7 @@ pub fn read(dir: &Path) -> Result<Info, String> {
         about: text(dir, &m, m["description"].as_str().unwrap_or("")),
         click: popup.is_empty() && m["action"].is_object() && m["background"]["service_worker"].is_string(),
         popup,
+        panel: page(&m["side_panel"]["default_path"]),
         options: if options.is_empty() { page(&m["options_page"]) } else { options },
         icon,
         newtab,
