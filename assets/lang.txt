@@ -555,3 +555,5 @@ Arahkan kursor ke tepi kiri jendela untuk membukanya|Move the cursor to the left
 Buka saat disentuh|Open on hover|Abrir al pasar el cursor|悬停时打开|فتح عند مرور المؤشر|Mở khi di chuột|При наведении
 Selalu terbuka|Always open|Siempre abierto|始终打开|مفتوحة دائمًا|Luôn mở|Всегда открыта
 Hanya ikon|Icons only|Solo iconos|仅图标|أيقونات فقط|Chỉ biểu tượng|Только значки
+
+Situs web Kiosy Browser|Kiosy Browser website|Sitio web de Kiosy Browser|Kiosy Browser 网站|موقع Kiosy Browser|Trang web Kiosy Browser|Сайт Kiosy Browser

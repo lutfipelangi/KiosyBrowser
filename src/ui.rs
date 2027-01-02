@@ -1746,6 +1746,7 @@ impl App {
                 if crate::store::package().is_none() {
                     self.set_toggle(c, f, "Beri tahu versi baru", "Kiosy Browser menanyakan rilis terbaru ke GitHub", 4);
                 }
+                self.set_button(c, f, "Situs web Kiosy Browser", "browser.kiosy.my.id", "Buka", 21, false);
                 self.set_button(c, f, "Putar ulang sambutan", "Animasi pembuka dan pilihan awal", "Putar", 6, false);
             }
         }
@@ -2234,6 +2235,7 @@ impl App {
                     let _ = std::process::Command::new("explorer.exe").arg(&self.dir).spawn();
                 }
                 4 => self.command(Cmd::Burn),
+                21 => self.open_new("https://browser.kiosy.my.id/"),
                 6 => self.intro_start(),
                 7 => self.restart_engine(),
                 8 => {
